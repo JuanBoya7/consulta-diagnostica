@@ -30,6 +30,10 @@ input[type=search],.form input,.form select{font:inherit;border:1px solid var(--
 .lista{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .pac{display:flex;justify-content:space-between;gap:12px;align-items:center;background:#fff;border:1px solid var(--border);border-radius:var(--radio);padding:12px 14px;cursor:pointer;text-align:left;width:100%}
 .pac:hover,.pac:focus{border-color:var(--accent)}
+.pac-fila{display:flex;gap:8px;align-items:stretch}
+.pac-fila .pac{flex:1}
+.pac-fila .boton{display:flex;align-items:center;white-space:nowrap}
+@media (max-width:520px){.pac-fila{flex-direction:column}}
 .pac small{color:var(--ink-faint)}
 .at{background:#fff;border:1px solid var(--border);border-left:5px solid var(--accent);border-radius:var(--radio);padding:12px 14px;margin:10px 0}
 .at.seg{border-left-color:#8aa9ad}
@@ -454,12 +458,13 @@ function verLista() {
 function pintarLista() {
   const q = norm($("#buscar").value.trim());
   const lista = pacientes.filter(p => !q || norm(p.nombre + " " + p.documento).includes(q))
-    .map(p => ({ p, ats: atenciones.filter(a => a.pacienteId === p.id).sort(orden) }))
+    .map(p => ({ p, ats: atenciones.filter(a => a.pacienteId === p.id && !a.ilegible).sort(orden) }))
     .sort((a, b) => ((b.ats.at(-1) || {}).guardado || "").localeCompare((a.ats.at(-1) || {}).guardado || ""));
   $("#pacientes").innerHTML = lista.length ? lista.map(({ p, ats }) => {
     const e = edadDe(p.nacimiento), ult = ats.at(-1);
-    return `<button type="button" class="pac" data-p="${p.id}"><span><strong>${esc(p.nombre)}</strong><br><small>${esc(p.tipoDoc || "")} ${esc(p.documento || "")}${e != null ? ` · ${e} años` : ""}</small></span>
-      <small>${ats.length} ${ats.length === 1 ? "atención" : "atenciones"}${ult ? `<br>Última: ${esc(fechaLarga(ult.atencion.fecha))}` : ""}</small></button>`;
+    return `<div class="pac-fila"><button type="button" class="pac" data-p="${p.id}"><span><strong>${esc(p.nombre)}</strong><br><small>${esc(p.tipoDoc || "")} ${esc(p.documento || "")}${e != null ? ` · ${e} años` : ""}</small></span>
+      <small>${ats.length} ${ats.length === 1 ? "atención" : "atenciones"}${ult ? `<br>Última: ${esc(fechaLarga(ult.atencion.fecha))}` : ""}</small></button>
+      <a class="boton prim" href="./#seg=${p.id}&ms=1" title="Nuevo seguimiento en modo sesión">Seguimiento</a></div>`;
   }).join("") : `<p class="vacio">${pacientes.length ? "Sin resultados." : "Aún no hay pacientes. Guarde una atención desde la consulta."}</p>`;
 }
 $("#buscar").addEventListener("input", pintarLista);
@@ -483,7 +488,7 @@ function pintarFicha(editar) {
     return;
   }
   $("#ficha").innerHTML = `<h2 style="margin-bottom:2px">${esc(p.nombre)}</h2><p class="meta">${esc(p.tipoDoc || "")} ${esc(p.documento || "")}${e != null ? ` · ${e} años` : ""}${p.aseguradora ? " · " + esc(p.aseguradora) : ""}${p.telefono ? " · " + esc(p.telefono) : ""}</p>
-    <div class="fila" style="margin-top:10px"><a class="boton prim" href="./#seg=${p.id}">Nuevo seguimiento</a><button type="button" class="sec" data-historia>Exportar historia completa (PDF)</button>${planesDe(p.id).length ? '<button type="button" class="sec" data-plan-ver>Formulación y plan</button>' : ""}<button type="button" class="sec" data-editar>Editar datos</button><button type="button" class="basura" data-borrar-paciente title="Borrar paciente y toda su historia" aria-label="Borrar paciente y toda su historia">${PAPELERA}</button></div>`;
+    <div class="fila" style="margin-top:10px"><a class="boton prim" href="./#seg=${p.id}&ms=1">Nuevo seguimiento</a><button type="button" class="sec" data-historia>Exportar historia completa (PDF)</button>${planesDe(p.id).length ? '<button type="button" class="sec" data-plan-ver>Formulación y plan</button>' : ""}<button type="button" class="sec" data-editar>Editar datos</button><button type="button" class="basura" data-borrar-paciente title="Borrar paciente y toda su historia" aria-label="Borrar paciente y toda su historia">${PAPELERA}</button></div>`;
 }
 $("#ficha").addEventListener("click", async e => {
   if (e.target.closest("[data-editar]")) return pintarFicha(true);

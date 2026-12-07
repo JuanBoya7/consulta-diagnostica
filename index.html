@@ -194,7 +194,24 @@ button.globo:hover{border-color:var(--accent)}
 /* Modo sesión: la ruta como tarjetas, una a la vez, sobre el mismo estado de la consulta. */
 .tabs-fila{display:flex;align-items:flex-end;gap:10px;margin:18px 0 0;border-bottom:1px solid var(--border)}
 .tabs-fila .tabs{margin:0;border-bottom:0;flex:1}
-#sesion-entrar{margin-bottom:6px;white-space:nowrap}
+#sesion-entrar,#seg-abrir{margin-bottom:6px;white-space:nowrap}
+/* Seguimientos (2026-12-07): acceso desde la consulta y lo que dejó la sesión anterior. */
+.prev-sec{margin:0 0 14px}
+.prev-sec:last-child{margin-bottom:0}
+.prev-sec h4{margin:0 0 4px;font-size:.78rem;color:var(--ink-faint);font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.prev-sec ul{margin:0;padding-left:18px}
+.prev-sec p{margin:0}
+.prev-riesgo{color:var(--rojo);font-weight:600}
+.prev-sec details .texto{margin-top:6px}
+.vs-prev{margin:0 0 16px;padding:10px 12px;border-radius:10px;background:var(--accent-soft);font-size:.95rem}
+.vs-prev b{display:block;font-size:.74rem;color:var(--accent-dark);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px}
+.vs-prev ul{margin:0;padding-left:18px}
+#dlg-seg{max-width:520px}
+#seg-busca{width:100%;box-sizing:border-box;margin-top:6px}
+.seg-lista{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.seg-lista button{display:flex;justify-content:space-between;gap:10px;align-items:center;text-align:left;background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--ink)}
+.seg-lista button:hover,.seg-lista button:focus{border-color:var(--accent)}
+.seg-lista small{color:var(--ink-faint)}
 body.en-sesion .marco{display:none}
 .vs{min-height:100vh;background:var(--surface)}
 .vs-top{position:sticky;top:0;z-index:5;background:var(--surface);border-bottom:1px solid var(--border)}
@@ -341,6 +358,7 @@ body.en-sesion .marco{display:none}
 </div>
 
 <div class="tabs-fila">
+<button type="button" class="sec" id="seg-abrir" title="Abrir un seguimiento de un paciente del registro">Seguimiento</button>
 <button type="button" class="prim" id="sesion-entrar">Modo sesión</button>
 </div>
 
@@ -349,6 +367,10 @@ body.en-sesion .marco{display:none}
   <div class="bloque" id="s-datos">
     <h3>Datos de la atención <span class="cuenta" id="modo-et"></span></h3>
     <div class="caja" id="datos"></div>
+  </div>
+  <div class="bloque" id="s-anterior" hidden>
+    <h3>Sesión anterior <span class="cuenta" id="anterior-et"></span></h3>
+    <div class="caja" id="anterior"></div>
   </div>
   
   <div id="ruta"></div>
@@ -454,6 +476,12 @@ body.en-sesion .marco{display:none}
   <h3 id="dlg-eem-t">Verifique el examen mental</h3>
   <p>No ha cambiado nada en el examen mental, así que todo figura sin alteraciones. Revíselo antes de guardar y marque lo que requiera atención.</p>
   <div class="fila dlg-bot"><button type="button" class="sec" value="guardar">Ya lo revisé, guardar</button><button type="button" class="prim" value="revisar">Revisar examen mental</button></div>
+</dialog>
+<dialog class="dlg" id="dlg-seg" aria-labelledby="dlg-seg-t">
+  <h3 id="dlg-seg-t" style="color:var(--accent-dark)">Seguimiento</h3>
+  <input type="search" id="seg-busca" placeholder="Nombre o documento" autocomplete="off" aria-label="Buscar paciente">
+  <div class="seg-lista" id="seg-lista"></div>
+  <div class="fila dlg-bot"><button type="button" class="sec" value="cerrar">Cancelar</button></div>
 </dialog>
 
 <footer>Criterios resumidos del DSM-5-TR (no textuales) y códigos DSM-5-TR verificados en el manual; los de la CIE-10 y la CIE-11 deben verificarse en la clasificación oficial. Planes, instrumentos y fichas de las guías de intervención, datos del 2026-11-03. Ruta de entrevista de redacción propia, según las áreas de la entrevista inicial de Belloch (Manual de psicopatología), Caballo (Manual de TCC, vol. 2) y Sommers-Flanagan (Clinical Interviewing), y dominios del examen mental de este último.</footer>
@@ -9246,6 +9274,8 @@ const RUTA_SEG = [
         { t: "Considera abandonar el proceso" },
         { t: "Requiere remisión o trabajo con otro profesional" }] },
     RUTA.find(b => b.id === "contexto").areas.find(a => a.id === "funcionamiento")] },
+  // Si aparecen síntomas nuevos, las áreas de la consulta inicial se abren a demanda (2026-12-07).
+  RUTA.find(b => b.aDemanda),
   { id: "s-cierre", t: "Cierre", tipo: "check", items: [
     { id: "s-resumen", t: "Resumen de lo trabajado" },
     { id: "s-tareas-nuevas", t: "Tareas para la próxima sesión" },
@@ -9813,13 +9843,19 @@ $("#tarjetas").addEventListener("change", e => {
 $("#quitar-todo").addEventListener("click", () => { elegidas.splice(0); for (const k in marcas) delete marcas[k]; buscar(); pintar(); pintarRuta(); });
 $("#nueva").addEventListener("click", () => {
   if (!confirm("¿Borrar todo lo marcado (ruta, examen mental e hipótesis) para empezar una consulta nueva?")) return;
+  reiniciarConsulta();
+});
+// Deja la página en blanco (lo usan «Nueva consulta» y el botón «Seguimiento»).
+function reiniciarConsulta() {
+  if (vs.activa) salirSesion();
   elegidas.splice(0);
   for (const o of [marcas, ruta.resp, ruta.det, ruta.chk, ruta.manual, eem]) for (const k in o) delete o[k];
   eemTocado.clear(); eemRevisado = false; vs.t0 = null; vs.cur = null;
-  instAplicados = []; $("#devolucion-texto").value = ""; acuerdosSesion.clear(); pintarAcuerdos(); pintarInstrumentos();
+  instAplicados = []; $("#devolucion-texto").value = ""; acuerdosSesion.clear(); acuerdosPrevios.clear(); pintarAcuerdos(); pintarInstrumentos();
+  segPrevio = null; if ($("#s-anterior")) $("#s-anterior").hidden = true;
   if (typeof reiniciarLocal === "function") reiniciarLocal();
   actualizarRuta(); mostrarTab("entrevista"); window.scrollTo(0, 0);
-});
+}
 
 // ---------- Pestañas ----------
 function mostrarTab(t) {} // ya no hay pestañas: todo vive en la entrevista
@@ -10121,10 +10157,14 @@ async function copiarTexto(t) {
 // con lo mínimo a la vista. Es otra vista del mismo estado (ruta, examen mental, hipótesis): lo que
 // se marca aquí es lo que se ve al salir, donde siguen los datos, la verificación y el informe.
 const vs = { activa: false, cur: null, t0: null, hoja: null };
+// Seguimiento: lo que dejó la atención anterior (lo llena cargarSeguimiento; null en consulta inicial).
+var segPrevio = null;
 // Pedido del docente (2026-11-22): hacer todo el proceso desde el modo sesión. Las fases de antes y
 // después de la entrevista traen a la tarjeta las mismas secciones de la vista completa (se mueven al
 // abrir la tarjeta y vuelven a su sitio al cambiar o salir), con todo lo que ya hacen.
-const VS_ANTES = [{ id: "x-datos", t: "Datos", largo: "Datos de la atención", nodos: ["s-poblacion", "s-datos"] }];
+const VS_ANTES = [{ id: "x-datos", t: "Datos", largo: "Datos de la atención", nodos: ["s-poblacion", "s-datos"] },
+  // Seguimiento (2026-12-07): lo que dejó la sesión anterior, antes de la apertura.
+  { id: "x-anterior", t: "Sesión anterior", nodos: ["s-anterior"] }];
 const VS_DESPUES = [
   { id: "x-examen", t: "Examen mental", nodos: ["s-examen"] },
   { id: "x-hipotesis", t: "Hipótesis", largo: "Hipótesis y criterios", nodos: ["tab-hipotesis"] },
@@ -10134,13 +10174,15 @@ const VS_DESPUES = [
   { id: "x-plan", t: "Plan", largo: "Formulación, plan y recomendaciones", nodos: ["s-formulacion", "s-plan", "s-recomendaciones"] },
   { id: "x-guardar", t: "Guardar", largo: "Revisar y guardar", nodos: ["s-instrumentos", "s-devolucion", "barra"] }
 ];
-const vsHay = b => b.nodos.some(n => { const el = document.getElementById(n); return el && !(n === "s-ia" && el.hidden); });
+// Secciones que solo cuentan cuando están visibles (transcripción con servidor; sesión anterior en seguimiento).
+const VS_OPCIONALES = ["s-ia", "s-anterior"];
+const vsHay = b => b.nodos.some(n => { const el = document.getElementById(n); return el && !(VS_OPCIONALES.includes(n) && el.hidden); });
 const fasesSesion = () => [...VS_ANTES.filter(vsHay), ...rutaActual(), ...VS_DESPUES.filter(vsHay)];
 const vsMovidos = [];
 function moverNodos(ids) {
   const dest = document.getElementById("vs-hueco"); if (!dest) return;
   for (const id of ids) {
-    const el = document.getElementById(id); if (!el || (id === "s-ia" && el.hidden)) continue;
+    const el = document.getElementById(id); if (!el || (VS_OPCIONALES.includes(id) && el.hidden)) continue;
     const hueco = document.createComment("vs:" + id);
     el.parentNode.insertBefore(hueco, el);
     vsMovidos.push({ el, hueco, oculto: el.hidden });
@@ -10210,7 +10252,7 @@ function pintarSesion() {
   const nHip = hipSugeridas().length, nObs = eemTocado.size;
   const hojaPrevia = document.querySelector("#vista-sesion .vs-hoja"), scrollHoja = hojaPrevia && vs.hojaPrevia === vs.hoja ? hojaPrevia.scrollTop : 0;
   vs.hojaPrevia = vs.hoja;
-  $("#vista-sesion").innerHTML = `<div class="vs-top"><div class="vs-bar"><span class="t">Modo sesión</span>
+  $("#vista-sesion").innerHTML = `<div class="vs-top"><div class="vs-bar"><span class="t">Modo sesión${modo === "seguimiento" ? ` · seguimiento, sesión ${sesion}` : ""}</span>
       <span class="vs-reloj${grabando() ? " grabando" : ""}" id="vs-reloj"><i></i><span>${esc(relojSesion())}</span></span>${g}
       ${bd ? '<button type="button" class="sec" id="vs-area" title="Tecla +">+ Área</button>' : ""}
       <button type="button" class="prim" id="vs-salir">Vista completa</button></div>
@@ -10253,7 +10295,10 @@ function sesionElegir(c) {
 function sesionArea(c) {
   const a = c.a, r = ruta.resp[a.id], abierta = r === "P" || r === "D", dets = detVisibles(a);
   const q = (pob() === "infancia" && a.qInf) || a.q;
-  return `<div class="vs-card${c.b.fijo ? " riesgo" : ""}"><div class="vs-eti">${esc(c.b.t)} · ${esc(a.t)}</div><p class="vs-q">${esc(q)}</p>
+  // En seguimiento, lo acordado la vez anterior queda a la vista al preguntar por las tareas.
+  const prev = a.id === "s-tareas" && segPrevio && segPrevio.acordado.length
+    ? `<div class="vs-prev"><b>Acordado en la sesión anterior</b><ul>${segPrevio.acordado.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
+  return `<div class="vs-card${c.b.fijo ? " riesgo" : ""}"><div class="vs-eti">${esc(c.b.t)} · ${esc(a.t)}</div>${prev}<p class="vs-q">${esc(q)}</p>
     <div class="vs-resp">${opsDe(a).map(([x, et], j) => `<button type="button" data-vs-r="${x}" aria-pressed="${r === x}">${esc(et)}<kbd>${j + 1}</kbd></button>`).join("")}</div>
     ${abierta && a.alerta ? `<p class="alerta">${esc(a.alerta)}</p>` : ""}
     ${abierta && dets.length ? `<div class="vs-det"><span class="lbl">Toque lo que aparezca en el relato:</span>${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}</div>`;
@@ -10290,7 +10335,7 @@ function moverSesion(d) {
 function cambioSesion() { if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); pintarSesion(); }
 // Las ventanas modales van fuera de .marco: en el modo sesión .marco se oculta y una ventana abierta
 // dentro de él quedaría invisible bloqueando los clics de toda la página.
-for (const id of ["dlg-consent", "dlg-eem"]) { const d = document.getElementById(id); if (d) document.body.appendChild(d); }
+for (const id of ["dlg-consent", "dlg-eem", "dlg-seg"]) { const d = document.getElementById(id); if (d) document.body.appendChild(d); }
 $("#sesion-entrar").addEventListener("click", entrarSesion);
 $("#vista-sesion").addEventListener("input", e => {
   const t = e.target;
@@ -10343,6 +10388,10 @@ $("#vista-sesion").addEventListener("click", e => {
   else if (D.vsInstVolver != null) { inst.i = Math.max(0, inst.qs.length - 1); pintarSesion(); }
   else if (D.vsInstGuardar) { instGuardar(D.vsInstGuardar); pintarSesion(); }
   else if (D.vsDev) { alternarDevolucion(D.vsDev); marcarCierre(); if (typeof sucio !== "undefined") sucio = true; pintarSesion(); }
+  else if (D.vsPrev != null) {
+    if (acuerdosPrevios.has(D.vsPrev)) acuerdosPrevios.delete(D.vsPrev); else acuerdosPrevios.add(D.vsPrev);
+    pintarAcuerdos(); marcarCierre(); if (typeof sucio !== "undefined") sucio = true; pintarSesion();
+  }
   else if (D.vsTarea) {
     const k = pob() + ":" + D.vsTarea;
     if (acuerdosSesion.has(k)) acuerdosSesion.delete(k); else acuerdosSesion.add(k);
@@ -10637,7 +10686,7 @@ function devolucionSugerida() {
   return out;
 }
 function acuerdosSugeridos() {
-  if (typeof TAREAS_INICIALES === "undefined" || modo !== "inicial") return [];
+  if (typeof TAREAS_INICIALES === "undefined") return [];
   const P = pob(), campo = P === "adultos" ? "a" : "i";
   const hs = [...new Set([...elegidas.filter(id => imp.estado[id] !== "descartada"), ...hipSugeridas()])];
   // Una variable de cada hipótesis por turno, para que las primeras cubran todas las áreas marcadas.
@@ -10649,8 +10698,11 @@ function acuerdosSugeridos() {
 const devolucionTexto = () => ($("#devolucion-texto")?.value || "").trim();
 // Acuerdos marcados en vivo («población:plan»): apuntes para Claude, no las recomendaciones oficiales.
 const acuerdosSesion = new Set();
+// Seguimiento: acuerdos de la sesión anterior que se mantienen (texto tal como quedó).
+const acuerdosPrevios = new Set();
 function cierreApuntes() {
   const acuerdos = typeof TAREAS_INICIALES === "undefined" ? [] : [...acuerdosSesion].map(k => { const [P, id] = k.split(":"), t = TAREAS_INICIALES[P]?.[id]; return t && { plan: t.plan, texto: t.texto }; }).filter(Boolean);
+  for (const t of acuerdosPrevios) acuerdos.unshift({ plan: "Se mantiene de la sesión anterior", texto: t });
   return { devolucion: devolucionTexto(), acuerdos };
 }
 function pintarAcuerdos() {
@@ -10665,19 +10717,22 @@ function alternarDevolucion(t) {
   caja.value = partes.join("\n\n");
 }
 function marcarCierre() {
+  if (modo === "seguimiento") { if (acuerdosSesion.size || acuerdosPrevios.size) ruta.chk["s-tareas-nuevas"] = true; return; }
   const hay = !!devolucionTexto() || acuerdosSesion.size > 0;
   if (hay) ruta.chk.devolucion = true;
 }
 function sesionCierreExtra(c) {
-  const inicial = c.b.id === "recursos";
   const etiq = AREAS_ET();
   const devs = devolucionSugerida(), partes = devolucionTexto().split(/\n{2,}/).map(x => x.trim());
-  const ac = inicial ? acuerdosSugeridos() : [];
+  const ac = acuerdosSugeridos();
+  const previos = modo === "seguimiento" && segPrevio ? segPrevio.acordado : [];
   let h = `<div class="vs-sec"><h4>Instrumentos</h4><p class="meta">Para complementar la evaluación: sugeridos por lo marcado, buscador y aplicador.</p>
     <button type="button" class="sec" id="vs-inst">Buscar o aplicar un instrumento${instAplicados.length ? ` (${instAplicados.length} aplicado${instAplicados.length > 1 ? "s" : ""})` : ""}</button></div>`;
   h += `<div class="vs-sec"><h4>Devolución</h4><p class="meta">Toque una frase para usarla; puede editar el texto.</p>
     <div class="vs-det">${devs.map(x => `<button type="button" class="vs-chip" data-vs-dev="${esc(x.t)}" aria-pressed="${partes.includes(x.t)}" title="${esc(etiq[x.area] || "")}">${esc(x.t)}</button>`).join("")}</div>
     <textarea class="vs-int" id="vs-devolucion" placeholder="La devolución que dio a la persona.">${esc(devolucionTexto())}</textarea></div>`;
+  if (previos.length) h += `<div class="vs-sec"><h4>Acuerdos de la sesión anterior</h4><p class="meta">Toque los que se mantienen.</p>
+    ${previos.map(t => `<button type="button" class="vs-tarea" data-vs-prev="${esc(t)}" aria-pressed="${acuerdosPrevios.has(t)}">${esc(t)}</button>`).join("")}</div>`;
   if (ac.length) {
     const P = pob();
     h += `<div class="vs-sec"><h4>Acuerdos para la próxima sesión</h4><p class="meta">Ideas de las tareas iniciales de las guías para lo marcado. Lo que elija queda en los apuntes del cierre para Claude.</p>
@@ -10712,7 +10767,7 @@ function resumenRuta() {
 $("#copiar").addEventListener("click", async () => {
   const lineas = [];
   const rr = resumenRuta();
-  if (rr.length) lineas.push("Primera entrevista", ...rr, "");
+  if (rr.length) lineas.push(modo === "seguimiento" ? `Seguimiento, sesión ${sesion}` : "Primera entrevista", ...rr, "");
   if (textoExamen() !== "Aún no hay nada marcado.") lineas.push("Examen mental", textoExamen(), "");
   if (instIncluidos().length) lineas.push("Instrumentos aplicados", ...instIncluidos().map(x => x.interpretacion), "");
   if (elegidas.length) lineas.push("Impresión diagnóstica (hipótesis en verificación)");
@@ -11141,7 +11196,7 @@ function iaSolicitud() {
       l.push("", "## Cierre en la sesión (apuntes del psicólogo; base de las recomendaciones, tareas y acuerdos)",
         "Lo que se dijo y acordó en vivo. Desarróllelo y diríjalo mejor en las recomendaciones del plan; no lo contradiga sin explicar por qué.");
       if (c.devolucion) l.push("", "Devolución dada:", iaAnonimizar(c.devolucion));
-      if (c.acuerdos.length) l.push("", "Acuerdos tomados (tareas iniciales de las guías):", ...c.acuerdos.map(x => `- ${x.plan}: ${x.texto.replace(/\s*\n\s*/g, " ")}`));
+      if (c.acuerdos.length) l.push("", "Acuerdos tomados (tareas iniciales de las guías):", ...c.acuerdos.map(x => `- ${x.plan}: ${iaAnonimizar(x.texto.replace(/\s*\n\s*/g, " "))}`));
     }
   }
   if (typeof instAplicados !== "undefined" && instAplicados.length) {
@@ -11151,6 +11206,11 @@ function iaSolicitud() {
   l.push("", "## Texto de la sesión (anonimizado; las marcas de tiempo son solo para ubicarse y nunca se citan)", $("#ia-anon").value.trim());
   const vigente = $("#plan-texto").value.trim();
   if (seg && vigente) l.push("", "## Plan de intervención vigente", "Ajústelo según la evolución; si sigue sirviendo, consérvelo con los cambios necesarios.", iaAnonimizar(vigente));
+  // Seguimiento (2026-12-07): la formulación vigente y lo acordado en la sesión anterior.
+  const formVig = ($("#formulacion-texto")?.value || "").trim();
+  if (seg && formVig) l.push("", "## Formulación del caso vigente", "Actualícela con lo nuevo de esta sesión; conserve lo que siga vigente.", iaAnonimizar(formVig));
+  if (seg && typeof segPrevio !== "undefined" && segPrevio && segPrevio.acordado.length)
+    l.push("", "## Recomendaciones dadas en la sesión anterior", "Tenga en cuenta si se cumplieron (ver «Tareas y acuerdos» en la ruta) al proponer las nuevas.", ...segPrevio.acordado.map(t => "- " + iaAnonimizar(t.replace(/\s*\n\s*/g, " "))));
   l.push("", "## Catálogo de planes de las guías (punto de partida del plan a medida)", "");
   for (const p of ia.catalogo) {
     const base = (TAREAS_INICIALES[pob()] || {})[p.id];
@@ -11562,9 +11622,19 @@ function iaVolcar() {
   const r = ia.resp; if (!r) return;
   const g = $("#granola");
   if (!g.value.trim() && r.informe) { g.value = iaReidentificar(r.informe); g.dispatchEvent(new Event("input", { bubbles: true })); }
+  // En un seguimiento, la formulación y el plan vigentes vienen cargados: si siguen sin editar, la
+  // propuesta nueva (que ya los tuvo en cuenta) los reemplaza; si se editaron, se conservan.
+  const sinEditar = (el, previo) => !el.value.trim() || (typeof segPrevio !== "undefined" && segPrevio && previo && el.value.trim() === previo);
   const f = $("#formulacion-texto");
-  if (f && !f.value.trim()) { f.value = iaFormulacionTexto(); f.dispatchEvent(new Event("input", { bubbles: true })); }
-  if (!$("#plan-texto").value.trim()) document.querySelector('[data-ia-plan="0"]')?.click();
+  if (f && sinEditar(f, segPrevio && segPrevio.formulacion) && iaFormulacionTexto().trim()) { f.value = iaFormulacionTexto(); f.dispatchEvent(new Event("input", { bubbles: true })); }
+  const pt = $("#plan-texto");
+  const boton0 = document.querySelector('[data-ia-plan="0"]');
+  if (boton0 && sinEditar(pt, segPrevio && segPrevio.plan)) { pt.value = ""; boton0.click(); }
+  else if (!iaRecs.length && (r.planes || [])[0]) {
+    // El plan se conserva, pero las recomendaciones de la propuesta sí pasan a sus casillas.
+    iaRecs = (r.planes[0].recomendaciones || []).map(t => ({ texto: iaReidentificar(t).trim(), incluir: false })).filter(x => x.texto);
+    pintarRecomendaciones();
+  }
   mensaje("La propuesta quedó en los campos: revise y edite antes de guardar.");
   $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -11883,16 +11953,20 @@ function reiniciarLocal() {
 // Seguimiento: el registro abre esta página con #seg=<id del paciente>.
 async function cargarSeguimiento(id) {
   modo = "seguimiento"; reiniciarTareas(); reiniciarIA(); pintarDatos(); actualizarRuta();
-  try { await Almacen.desbloquear(); } catch { modo = "inicial"; history.replaceState(null, "", location.pathname); pintarDatos(); actualizarRuta(); return; }
+  const volver = t => { modo = "inicial"; history.replaceState(null, "", location.pathname); pintarDatos(); actualizarRuta(); if (t) mensaje(t); return false; };
+  try { await Almacen.desbloquear(); } catch { return volver("Seguimiento cancelado: el registro no se abrió."); }
   const p = await Almacen.leer("pacientes", id);
-  if (!p) { mensaje("No se encontró el paciente en el registro."); return; }
+  if (!p) return volver("No se encontró el paciente en el registro.");
   const previas = (await Almacen.listar("atenciones")).filter(a => a.pacienteId === id && !a.ilegible).sort((a, b) => (a.atencion.fecha + a.guardado).localeCompare(b.atencion.fecha + b.guardado));
   pacienteGuardado = p; paciente = { ...p }; sesion = previas.length + 1;
   const edad = edadDe(p.nacimiento);
-  if (edad != null) document.querySelector(`input[name=pob][value=${edad < 18 ? "infancia" : "adultos"}]`).checked = true;
+  // Sin fecha de nacimiento, la población es la de la última atención.
+  const pobSeg = edad != null ? (edad < 18 ? "infancia" : "adultos") : ["infancia", "adultos"].includes((previas.at(-1) || {}).pob) ? previas.at(-1).pob : null;
+  if (pobSeg) document.querySelector(`input[name=pob][value=${pobSeg}]`).checked = true;
   // La impresión vigente es la de la última atención (sin las descartadas).
   const ult = previas[previas.length - 1];
   if (ult) for (const d of ult.impresion || []) if (d.estado !== "descartada" && H[d.id]) { elegidas.push(d.id); if (((ult.estado || {}).efectivas || {})[d.id]) marcas[d.id] = JSON.parse(JSON.stringify(ult.estado.efectivas[d.id])); imp.estado[d.id] = d.estado; imp.codigo[d.id] = d.codigo; if (d.especificadores) imp.esp[d.id] = JSON.parse(JSON.stringify(d.especificadores)); if (d.base && d.t !== d.base) imp.nombre[d.id] = d.t; if (d.principal) imp.principal = d.id; }
+  segPrevio = previoDe(ult, previas);
   // La formulación y el plan vigentes son los últimos guardados para este paciente.
   const sus = (await Almacen.listar("planes")).filter(x => x.pacienteId === id && !x.ilegible).sort((a, b) => (a.guardado || "").localeCompare(b.guardado || ""));
   const pl = sus.at(-1);
@@ -11901,14 +11975,104 @@ async function cargarSeguimiento(id) {
     $("#formulacion-texto").value = Array.isArray(pl.formulacion) ? pl.formulacion.map(([et, t]) => et + ": " + t).join("\n\n") : (pl.formulacion || "");
     if (typeof iaCargarPlanDoc === "function") iaCargarPlanDoc(pl);
   } else if (ult?.plan) $("#plan-texto").value = ult.plan;
-  prepararFiltros(); pintarDatos();
+  // Se recuerda lo cargado: si la propuesta nueva de Claude llega sin que se haya editado, lo reemplaza.
+  if (segPrevio) { segPrevio.plan = $("#plan-texto").value.trim(); segPrevio.formulacion = $("#formulacion-texto").value.trim(); }
+  prepararFiltros(); heredarFiltros(ult); pintarDatos();
+  return true;
 }
+const fechaCorta = f => f ? String(f).split("-").reverse().join("/") : "";
+// Lo que dejó la atención anterior, para tenerlo a la vista en el seguimiento (2026-12-07).
+function previoDe(ult, previas) {
+  if (!ult) return null;
+  const e = ult.estado || {}, r = e.ruta || {}, rb = RUTA.find(b => b.fijo);
+  const riesgo = (rb ? rb.areas : []).map(a => {
+    const x = (r.resp || {})[a.id]; if (!x) return null;
+    const dets = x === "A" ? [] : Object.entries((r.det || {})[a.id] || {}).filter(([, v]) => v).map(([j]) => (a.det || [])[+j]?.t).filter(Boolean);
+    return { t: a.t, r: etResp(a, x), alerta: x !== "A", dets };
+  }).filter(Boolean);
+  // Lo acordado: las recomendaciones que quedaron en la historia; si no hay, los acuerdos del cierre.
+  let acordado = String(ult.recomendaciones || "").split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+  if (!acordado.length) acordado = ((e.cierreSesion || {}).acuerdos || []).map(x => String(x.texto || "").replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+  const ev = (r.resp || {})["s-sintomas"], sa = RUTA_SEG.flatMap(b => b.areas || []).find(a => a.id === "s-sintomas");
+  const instrumentos = previas.flatMap(a => (a.instrumentos || []).map(x => ({ sigla: x.sigla, fecha: (a.atencion || {}).fecha, t: x.interpretacion || "" }))).slice(-6);
+  return {
+    et: `${ult.tipo === "seguimiento" ? `seguimiento, sesión ${ult.sesion}` : "consulta inicial"} · ${fechaCorta((ult.atencion || {}).fecha)}`,
+    riesgo, acordado, devolucion: (e.cierreSesion || {}).devolucion || "",
+    evolucion: ev && sa ? `Síntomas: ${etResp(sa, ev).toLowerCase()}` : "",
+    instrumentos, impresion: (ult.impresion || []).filter(d => d.estado !== "descartada").map(d => d.t + (d.codigo ? " · " + d.codigo : "")),
+    informe: String(ult.granola || "").trim(), plan: "", formulacion: ""
+  };
+}
+function pintarAnterior() {
+  const s = $("#s-anterior"); if (!s) return;
+  const P = segPrevio; s.hidden = !P; if (!P) return;
+  $("#anterior-et").textContent = P.et;
+  const sec = (t, h) => h ? `<div class="prev-sec"><h4>${t}</h4>${h}</div>` : "";
+  const ul = xs => xs.length ? `<ul>${xs.map(x => `<li>${x}</li>`).join("")}</ul>` : "";
+  const ver = (t, txt) => txt ? sec(t, `<details><summary>Ver</summary><div class="texto">${esc(txt)}</div></details>`) : "";
+  $("#anterior").innerHTML =
+    sec("Riesgo", ul(P.riesgo.map(x => `<span class="${x.alerta ? "prev-riesgo" : ""}">${esc(x.t)}: ${esc(x.r.toLowerCase())}</span>${x.dets.length ? " — " + esc(x.dets.join("; ").toLowerCase()) : ""}`)) || '<p class="meta">Sin registro.</p>')
+    + sec("Acordado para esta sesión", ul(P.acordado.map(esc)) || '<p class="meta">No quedaron recomendaciones registradas.</p>')
+    + sec("Devolución", P.devolucion ? `<p>${esc(P.devolucion)}</p>` : "")
+    + sec("Evolución", P.evolucion ? `<p>${esc(P.evolucion)}</p>` : "")
+    + sec("Instrumentos", ul(P.instrumentos.map(x => `<b>${esc(x.sigla)}</b> · ${esc(fechaCorta(x.fecha))}: ${esc(x.t)}`)))
+    + sec("Impresión vigente", ul(P.impresion.map(esc)))
+    + ver("Plan vigente", P.plan) + ver("Informe de la sesión anterior", P.informe);
+}
+// El escenario, el rango de edad, la modalidad y el lugar siguen los de la atención anterior.
+function heredarFiltros(ult) {
+  const elegir = (sel, txt) => { const o = [...sel.options].find(o => o.value && o.text === txt); if (o) sel.value = o.value; };
+  if (ult && ult.escenario) elegir($("#esc"), ult.escenario);
+  // El rango de edad sale de la edad de hoy (puede haber cambiado desde la atención anterior).
+  if (!$("#campo-edad").hidden) {
+    const e = edadDe(paciente.nacimiento, atencion.fecha), r = e == null ? "" : e <= 5 ? "0-5" : e <= 11 ? "6-11" : "12-17";
+    if (r && [...$("#edad").options].some(o => o.value === r)) $("#edad").value = r; else if (ult && ult.edadRango) elegir($("#edad"), ult.edadRango);
+  }
+  if (ult) for (const k of ["modalidad", "lugar"]) if ((ult.atencion || {})[k]) atencion[k] = ult.atencion[k];
+  if (typeof pintar === "function") pintar();
+  pintarAnterior();
+}
+
+// ---------- Abrir un seguimiento desde la consulta (2026-12-07) ----------
+async function abrirSeguimiento(id) {
+  reiniciarConsulta();
+  history.replaceState(null, "", location.pathname + "#seg=" + id);
+  if (await cargarSeguimiento(id)) { sucio = false; entrarSesion(); }
+}
+let segPacientes = [];
+function pintarListaSeg() {
+  const q = norm($("#seg-busca").value.trim());
+  const xs = segPacientes.filter(x => !q || norm(x.p.nombre + " " + (x.p.documento || "")).includes(q));
+  $("#seg-lista").innerHTML = xs.length ? xs.slice(0, 60).map(x => `<button type="button" data-seg="${esc(x.p.id)}"><span><strong>${esc(x.p.nombre)}</strong><br><small>${esc(x.p.tipoDoc || "")} ${esc(x.p.documento || "")}</small></span>
+      <small>${x.n} ${x.n === 1 ? "atención" : "atenciones"}${x.ult ? `<br>Última: ${esc(fechaCorta(x.ult))}` : ""}</small></button>`).join("")
+    : `<p class="meta">${segPacientes.length ? "Sin resultados." : "Aún no hay pacientes en el registro."}</p>`;
+}
+$("#seg-abrir").addEventListener("click", async () => {
+  if (sucio && !confirm("Hay cambios sin guardar en esta consulta. ¿Descartarlos y abrir un seguimiento?")) return;
+  try { await Almacen.desbloquear(); } catch { return; }
+  const [ps, ats] = await Promise.all([Almacen.listar("pacientes"), Almacen.listar("atenciones")]);
+  segPacientes = ps.filter(p => !p.ilegible).map(p => {
+    const suyas = ats.filter(a => !a.ilegible && a.pacienteId === p.id);
+    return { p, n: suyas.length, ult: suyas.map(a => (a.atencion || {}).fecha || "").sort().at(-1), orden: suyas.map(a => a.guardado || "").sort().at(-1) || p.actualizado || "" };
+  }).sort((a, b) => b.orden.localeCompare(a.orden));
+  $("#seg-busca").value = ""; pintarListaSeg();
+  $("#dlg-seg").showModal(); $("#seg-busca").focus();
+});
+// Buscar un paciente no cuenta como cambio de la consulta (no debe marcarla como sin guardar).
+$("#seg-busca").addEventListener("input", e => { e.stopPropagation(); pintarListaSeg(); });
+$("#seg-busca").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("#seg-lista [data-seg]")?.click(); } });
+$("#dlg-seg").addEventListener("click", e => {
+  if (e.target.closest('[value="cerrar"]')) return $("#dlg-seg").close();
+  const b = e.target.closest("[data-seg]"); if (!b) return;
+  $("#dlg-seg").close(); abrirSeguimiento(b.dataset.seg);
+});
 pintarDatos();
-const segId = (location.hash.match(/^#seg=([\w-]+)$/) || [])[1];
+// #seg=<id> abre el seguimiento; con &ms=1 (enlaces del registro) entra directo al modo sesión.
+const segId = (location.hash.match(/^#seg=([\w-]+)/) || [])[1], segSesion = /[#&]ms=1(&|$)/.test(location.hash);
 
 prepararFiltros();
 
-if (segId) cargarSeguimiento(segId);
+if (segId) cargarSeguimiento(segId).then(ok => { if (ok && segSesion) { sucio = false; entrarSesion(); } });
 
 </script>
 </body>
