@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Descarga de historia clínica · Juan Boya Guerra</title>
+<style>
+:root{
+  --bg:#f7f5f0; --surface:#ffffff; --surface-alt:#eef2f2; --border:#dde5e5;
+  --ink:#16232b; --ink-soft:#4b5c63; --ink-faint:#7d8c91;
+  --accent:#1f6f78; --accent-dark:#134349; --accent-soft:#e2eff0;
+  --rojo:#a3342b; --radio:12px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+main{max-width:860px;margin:0 auto;padding:34px 16px 60px}
+.tarjeta{background:var(--surface);border:1px solid var(--border);border-radius:var(--radio);padding:26px 24px;box-shadow:0 6px 24px rgba(19,67,73,.06);max-width:480px;margin:24px auto}
+.eyebrow{font-size:.75rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:4px}
+h1{font-size:1.5rem;margin:0 0 6px;color:var(--accent-dark);line-height:1.25}
+.lead{color:var(--ink-soft);font-size:.94rem;margin:0 0 18px}
+label{display:block;font-size:.86rem;font-weight:600;color:var(--ink-soft);margin:12px 0 4px}
+input{font:inherit;width:100%;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fff;color:var(--ink)}
+input:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+input.cod{font-family:ui-monospace,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase}
+button{font:inherit;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+.prim{background:var(--accent);color:#fff;font-weight:600}
+.prim:disabled{opacity:.6;cursor:wait}
+.sec{background:var(--surface-alt);color:var(--ink)}
+.fila{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.err{color:var(--rojo);font-size:.9rem;margin:10px 0 0;min-height:1.3em}
+.nota-priv{font-size:.82rem;color:var(--ink-faint);margin:14px 0 0;line-height:1.45}
+.barra{background:var(--surface);border:1px solid var(--border);border-radius:var(--radio);padding:16px 18px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.vista{border:1px solid var(--border);border-radius:var(--radio);padding:20px;background:#fff;box-shadow:0 4px 18px rgba(19,67,73,.05)}
+
+/* ---------- Hoja clínica para vista previa e impresión PDF ---------- */
+.hoja{font:9.5px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);-webkit-print-color-adjust:exact;print-color-adjust:exact;overflow-wrap:break-word;position:relative}
+.hoja .atn{position:relative}
+.hoja.t-adultos{--acento:#1f6f78;--acento-osc:#134349;--suave:#e2eff0;--fondo-k:#f3f8f8;--linea:#c9d6d6;--calido:#b8722a}
+.hoja.t-infancia{--acento:#e8604f;--acento-osc:#2b2d42;--suave:#ffe9e4;--fondo-k:#fff7ef;--linea:#f1d6cc;--calido:#56b6e8}
+.hoja.t-adolescentes{--acento:#c86d51;--acento-osc:#2b3a4a;--suave:#f3e8dc;--fondo-k:#f8f2ea;--linea:#e3d3c2;--calido:#5a8f76}
+.hoja .h-cab{display:block;border:0;border-radius:4mm;padding:5mm 6mm;margin-bottom:5mm;min-height:36mm;position:relative;background:linear-gradient(90deg,var(--suave) 0%,rgba(255,255,255,.55) 55%,rgba(255,255,255,0) 85%)}
+.hoja.t-infancia .h-cab{border-radius:7mm}
+.hoja.t-adolescentes .h-cab{border-radius:2mm 6mm 2mm 6mm}
+.hoja .h-cab .txt{max-width:58%}
+.hoja .h-var{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--acento)}
+.hoja h1{font-size:21px;line-height:1.2;margin:3px 0 0;color:var(--acento-osc)}
+.hoja .h-sub{font-size:11px;color:var(--ink-faint);margin-top:2px}
+.hoja .h-prof{text-align:left;margin-top:5px;font-size:8.5px;color:var(--ink-soft);line-height:1.35}
+.hoja .h-prof b{color:var(--ink);font-size:10px}
+.hoja h2{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--acento-osc);margin:12px 0 5px;padding-bottom:2px;display:flex;align-items:center;gap:6px;break-after:avoid}
+.hoja h2::before{content:"";flex:0 0 auto;width:3.2mm;height:3.2mm;border-radius:1mm;background:var(--acento)}
+.hoja.t-infancia h2::before{border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffc845 0 40%,var(--acento) 41%)}
+.hoja.t-infancia h2{letter-spacing:.05em}
+.hoja.t-adolescentes h2::before{width:2.6mm;height:2.6mm;border-radius:.4mm;transform:rotate(45deg);margin:0 1mm 0 .5mm;background:linear-gradient(135deg,var(--acento) 50%,var(--calido) 50%)}
+.hoja h3{font-size:10px;margin:8px 0 2px;color:var(--ink);break-after:avoid}
+.hoja p,.hoja li{font-size:9.5px;line-height:1.42;margin:0 0 3px}
+.hoja ul{margin:0 0 4px;padding-left:14px}
+.hoja table{width:100%;border-collapse:collapse;margin:2px 0 6px;background:rgba(255,255,255,.88)}
+.hoja th,.hoja td{border:0.6px solid var(--linea);padding:3px 6px;text-align:left;vertical-align:top;font-size:9px}
+.hoja th{background:var(--suave);font-weight:700;color:var(--acento-osc)}
+.hoja .datos td.k,.hoja .eem td.k{width:24%;color:var(--ink-soft);background:var(--fondo-k);font-weight:600}
+.hoja .cita{border-left:3px solid var(--calido);background:var(--fondo-k);border-radius:0 2mm 2mm 0;padding:4px 8px;font-style:italic;color:var(--ink-soft)}
+.hoja .nota{font-size:8.5px;color:var(--ink-faint)}
+.hoja .principal{font-weight:700}
+.hoja .firma{margin-top:18px;break-inside:avoid;width:62mm}
+.hoja .firma img{height:15mm;max-width:56mm;object-fit:contain;object-position:left bottom;display:block;margin:0 0 2.5mm 4mm}
+.hoja .firma .linea{border-top:0.8px solid var(--acento-osc);padding-top:3px;font-size:9.5px;line-height:1.35}
+.hoja .salto{break-before:page}
+.hoja .cierre-atencion{break-inside:avoid}
+.hoja .fichas-tarea a{color:var(--acento-osc);text-decoration:underline}
+.hoja .inst-t{border:0.6px solid var(--linea);border-radius:2.5mm;padding:2.6mm 3.4mm;margin:0 0 2.6mm;background:rgba(255,255,255,.9);break-inside:avoid}
+.hoja .inst-cab{display:flex;justify-content:space-between;gap:3mm;align-items:baseline}
+.hoja .inst-sig{font-weight:700;color:var(--acento-osc);font-size:11px}
+.hoja .inst-tit{color:var(--ink-soft);font-size:9px}
+.hoja .inst-fe{color:var(--ink-faint);font-size:8.5px;white-space:nowrap}
+.hoja .inst-esc{display:grid;grid-template-columns:32mm 1fr;gap:1mm 3mm;align-items:center;margin:1.6mm 0}
+.hoja .inst-esc .n{font-size:8.5px;color:var(--ink-soft)}
+.hoja .inst-esc .n b{display:block;font-size:10px;color:var(--acento-osc)}
+.hoja .bandas{position:relative;display:flex;height:2.4mm;border-radius:1.2mm;overflow:hidden;margin-top:3.2mm}
+.hoja .bandas span{display:block;height:100%}
+.hoja .bandas-m{position:relative;height:0}
+.hoja .bandas-m i{position:absolute;top:-0.2mm;line-height:1.3;transform:translateX(-50%);font-style:normal;font-size:8px;font-weight:700;color:var(--acento-osc);background:#fff;border:0.6px solid var(--acento);border-radius:1mm;padding:0 1.2mm}
+.hoja .bandas-et{display:flex;font-size:7px;color:var(--ink-faint);margin-top:.6mm}
+.hoja .bandas-et span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:1mm}
+.hoja .inst-int{font-size:9.5px;margin:1.4mm 0 0}
+.hoja .inst-al{display:inline-block;font-size:7.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#a3342b;border:0.6px solid #e7b6b0;border-radius:1mm;padding:0 1.4mm;margin-left:2mm}
+.hoja .fondo,.hoja .fondo-p1{display:none}
+#hoja{display:none}
+@media print{
+  body{background:#fff}
+  body[data-hoja] main{display:none!important}
+  body[data-hoja] #hoja{display:block!important}
+  body[data-hoja] .hoja .fondo{display:block;width:100%;height:100%;object-fit:cover;object-position:right center;z-index:-1;pointer-events:none}
+  body[data-hoja] .hoja .fondo.abajo{position:fixed;inset:0;opacity:.75}
+  body[data-hoja] .hoja .fondo-p1{display:block;position:absolute;top:0;left:0;right:0;height:230mm;background:#fff;box-shadow:0 36mm 0 0 #fff;z-index:-1;pointer-events:none}
+  body[data-hoja] .hoja .fondo.arriba{position:absolute;top:0;left:0;height:135mm;object-position:right top;opacity:.8}
+  body[data-hoja] .hoja.t-infancia .fondo.arriba{opacity:1}
+  body[data-hoja] .hoja.t-infancia .fondo.abajo{opacity:.9}
+  body[data-hoja] .hoja.t-adolescentes .fondo.arriba{opacity:.62}
+  body[data-hoja] .hoja.t-adolescentes .fondo.abajo{opacity:.62}
+  body[data-hoja] .hoja.sin-fondo .fondo{display:none}
+  @page{margin:14mm 14mm 17mm;
+    @bottom-left{content:"Historia clínica psicológica · Documento confidencial · Juan Boya Guerra, T.P. 186609";vertical-align:top;padding-top:5px;border-top:0.6pt solid #c9d6d6;font:700 7.5pt Helvetica,Arial,sans-serif;color:#7d8c91}
+    @bottom-right{content:counter(page);width:12mm;vertical-align:top;padding-top:5px;text-align:right;border-top:0.6pt solid #c9d6d6;font:700 7.5pt Helvetica,Arial,sans-serif;color:#7d8c91}}
+}
+</style>
+</head>
+<body>
+<main>
+  <section id="acceso" class="tarjeta">
+    <div class="eyebrow">Consulta psicológica · Juan Boya Guerra</div>
+    <h1>Descarga de historia clínica</h1>
+    <p class="lead">Ingresa tu número de documento y el código de acceso personal que te compartió tu psicólogo.</p>
+    <form id="frm">
+      <label for="doc">Número de documento</label>
+      <input id="doc" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej. 1065123456" required>
+      <label for="cod">Código de acceso</label>
+      <input id="cod" class="cod" type="text" autocomplete="off" placeholder="Ej. K7M4-9X2P" required>
+      <p class="err" id="err"></p>
+      <div class="fila" style="margin-top:14px">
+        <button type="submit" class="prim" id="btn" style="width:100%">Consultar historia clínica</button>
+      </div>
+    </form>
+    <p class="nota-priv">Tu historia viaja cifrada y se descifra únicamente en tu dispositivo. El enlace es personal y tiene vigencia limitada.</p>
+  </section>
+
+  <section id="resultado" hidden>
+    <div class="barra">
+      <div>
+        <strong id="res-nombre" style="color:var(--accent-dark);font-size:1.05rem"></strong>
+        <div id="res-meta" style="font-size:.86rem;color:var(--ink-faint)"></div>
+      </div>
+      <div class="fila">
+        <button type="button" class="prim" id="imprimir">Descargar / Imprimir PDF</button>
+        <button type="button" class="sec" id="salir">Cerrar</button>
+      </div>
+    </div>
+    <div class="vista"><div id="vista" class="hoja"></div></div>
+  </section>
+</main>
+
+<div id="hoja" class="hoja"></div>
+
+<script>
+const FB_VER = "11.6.1";
+const FB_CFG = {
+  apiKey: "AIzaSyBBkaSIzIQOqri578Wh5Evpzw6NvTL-qu4",
+  authDomain: "consulta-jb.firebaseapp.com",
+  projectId: "consulta-jb",
+  storageBucket: "consulta-jb.firebasestorage.app",
+  messagingSenderId: "456756905823",
+  appId: "1:456756905823:web:7820874ea2863b4a54d8ea"
+};
+const CAMPOS = [["tipoDoc", "Tipo de documento"], ["documento", "Documento"], ["nacimiento", "Fecha de nacimiento"], ["sexo", "Sexo"], ["genero", "Identidad de género"],
+  ["escolaridad", "Escolaridad"], ["ocupacion", "Ocupación"], ["estadoCivil", "Estado civil"], ["residencia", "Lugar de residencia"], ["telefono", "Teléfono"],
+  ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante"], ["remite", "Remitido por"]];
+const ESTADO_ET = { presuntiva: "Presuntiva", confirmada: "Confirmada", descartada: "Descartada" };
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const normDoc = d => String(d || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+const normCod = c => String(c || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+const fechaLarga = f => f ? new Date(f + "T00:00").toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" }) : "";
+function edadDe(f, en) {
+  if (!f) return null;
+  const n = new Date(f + "T00:00"), h = en ? new Date(en + "T00:00") : new Date();
+  let e = h.getFullYear() - n.getFullYear();
+  if (h.getMonth() < n.getMonth() || (h.getMonth() === n.getMonth() && h.getDate() < n.getDate())) e--;
+  return e >= 0 && e < 130 ? e : null;
+}
+const tipoEt = a => a.tipo === "seguimiento" ? `Seguimiento · sesión ${a.sesion}` : "Consulta inicial";
+
+let fb = null, datosActuales = null;
+async function iniciarFb() {
+  if (fb) return fb;
+  const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const [appMod, fsMod] = await Promise.all([import(base + "firebase-app.js"), import(base + "firebase-firestore.js")]);
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(FB_CFG);
+  fb = { db: fsMod.getFirestore(app), fsMod };
+  return fb;
+}
+async function hashDoc(d) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("jb-entrega-v1:" + normDoc(d)));
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, "0")).join("");
+}
+async function descifrarEntrega(docNorm, codNorm, docData) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(docNorm + ":" + codNorm), "PBKDF2", false, ["deriveKey"]);
+  const k = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: deB64(docData.sal), iterations: docData.iter || 310000, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+  );
+  const { iv, ct } = JSON.parse(docData.cifrado);
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(iv) }, k, deB64(ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+function md(t) {
+  const out = []; let lista = false;
+  const linea = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+  for (const raw of String(t || "").replace(/\r/g, "").split("\n")) {
+    const l = raw.trim();
+    const cierra = () => { if (lista) { out.push("</ul>"); lista = false; } };
+    if (!l) { cierra(); continue; }
+    let m;
+    if ((m = l.match(/^#{1,6}\s+(.*)$/))) { cierra(); out.push(`<h3>${linea(m[1])}</h3>`); continue; }
+    if ((m = l.match(/^[-*•]\s+(.*)$/)) || (m = l.match(/^\d+[.)]\s+(.*)$/))) { if (!lista) { out.push("<ul>"); lista = true; } out.push(`<li>${linea(m[1])}</li>`); continue; }
+    cierra(); out.push(`<p>${linea(l)}</p>`);
+  }
+  if (lista) out.push("</ul>");
+  return out.join("");
+}
+function datosTabla(p, a) {
+  const e = edadDe(p.nacimiento, a.atencion.fecha);
+  const filas = [["Nombre", p.nombre], ["Documento", [p.tipoDoc, p.documento].filter(Boolean).join(" ")], ["Fecha de nacimiento", p.nacimiento ? fechaLarga(p.nacimiento) + (e != null ? ` (${e} años)` : "") : ""],
+    ...CAMPOS.filter(([k]) => !["tipoDoc", "documento", "nacimiento"].includes(k)).map(([k, et]) => [et, p[k]]),
+    ["Fecha de la atención", fechaLarga(a.atencion.fecha)], ["Modalidad", a.atencion.modalidad], ["Lugar", a.atencion.lugar], ["Escenario", a.escenario]].filter(f => f[1]);
+  const pares = [];
+  for (let i = 0; i < filas.length; i += 2) pares.push(filas.slice(i, i + 2));
+  return `<table class="datos">${pares.map(par => `<tr>${par.map(([k, v]) => `<td class="k">${esc(k)}</td><td>${esc(v)}</td>`).join("")}${par.length < 2 ? "<td class='k'></td><td></td>" : ""}</tr>`).join("")}</table>`;
+}
+function eemTabla(texto) {
+  const lineas = String(texto || "").split("\n").filter(l => l.includes(": "));
+  if (!lineas.length) return '<p class="nota">No se registró examen mental.</p>';
+  const nr = lineas.find(l => l.startsWith("No registrado:"));
+  return `<table class="eem">${lineas.filter(l => l !== nr).map(l => { const i = l.indexOf(": "); return `<tr><td class="k">${esc(l.slice(0, i))}</td><td>${esc(l.slice(i + 2))}</td></tr>`; }).join("")}</table>${nr ? `<p class="nota">${esc(nr)}</p>` : ""}`;
+}
+function impresionTabla(a) {
+  const d = (a.impresion || []).slice().sort((x, y) => (y.principal - x.principal) || (x.estado === "descartada") - (y.estado === "descartada"));
+  if (!d.length) return '<p class="nota">No se registró impresión diagnóstica.</p>';
+  return `<table><tr><th>Diagnóstico o afección</th><th>Código registrado</th><th>CIE-10</th><th>CIE-11</th><th>Estado</th></tr>${d.map(x => `<tr${x.principal ? ' class="principal"' : ""}><td>${esc(x.t)}${x.principal ? " (principal)" : ""}${x.criterios ? `<br><span class="nota">Criterios verificados: ${esc(x.criterios)}</span>` : ""}</td><td>${esc(x.codigo)}</td><td>${esc(x.cie10)}</td><td>${esc(x.cie11)}</td><td>${esc(ESTADO_ET[x.estado] || x.estado)}</td></tr>`).join("")}</table>`;
+}
+function instTarjetas(lista) {
+  const mezcla = (k, n) => `color-mix(in srgb, var(--acento) ${Math.round(18 + 70 * (n > 1 ? k / (n - 1) : 1))}%, #ffffff)`;
+  const barra = e => {
+    const rg = e.rangos, ult = rg[rg.length - 1], pen = rg[rg.length - 2];
+    const ini = rg[0][0], fin = ult[1] !== null ? ult[1] : ult[0] + (pen[1] - pen[0]), largo = Math.max(1, fin - ini + 1);
+    const ancho = ([x, y]) => ((y !== null ? y : fin) - x + 1) / largo * 100;
+    const pos = Math.max(2, Math.min(98, (Math.min(Number(e.v), fin) - ini + .5) / largo * 100));
+    return `<div><div class="bandas-m"><i style="left:${pos}%">${esc(String(e.v).replace(".", ","))}</i></div>
+      <div class="bandas">${rg.map((b, k) => `<span style="width:${ancho(b)}%;background:${mezcla(k, rg.length)}"></span>`).join("")}</div>
+      <div class="bandas-et">${rg.map(b => `<span style="width:${ancho(b)}%">${esc(b[2].split(":")[0])}</span>`).join("")}</div></div>`;
+  };
+  return lista.map(x => `<div class="inst-t"><div class="inst-cab"><div><span class="inst-sig">${esc(x.sigla)}</span>${x.alerta ? '<span class="inst-al">Alerta</span>' : ""}<div class="inst-tit">${esc(x.titulo || "")}</div></div>
+      <div class="inst-fe">${esc(fechaLarga(x.fecha))} · ${x.modo === "aplicado" ? "aplicado en consulta" : "puntaje registrado"}</div></div>
+    ${(x.escalas || []).filter(e => e.v !== "" && e.v != null).slice(0, 6).map(e => `<div class="inst-esc"><div class="n">${esc(e.n)}<b>${esc(String(e.v).replace(".", ","))}${e.r ? " · " + esc(e.r.split(":")[0]) : ""}</b></div>${e.rangos ? barra(e) : "<div></div>"}</div>`).join("")}
+    <p class="inst-int">${esc(x.interpretacion)}</p></div>`).join("");
+}
+function fichasTareaHtml(a) {
+  const fichas = new Map();
+  for (const tarea of a.tareasIniciales || []) {
+    const f = tarea.ficha;
+    if (f?.t && /^https:\/\/juanboya7\.github\.io\/seminario-clinico\/fichas(?:-infancia)?\/[a-z0-9-]+\.pdf$/.test(f.url)) fichas.set(f.url, f);
+  }
+  if (!fichas.size) return "";
+  return '<div class="fichas-tarea"><h3>Fichas para la tarea</h3><ul>' +
+    [...fichas.values()].map(f => `<li><a href="${esc(f.url)}" rel="noreferrer">${esc(f.t)}</a>${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
+}
+function hojaAtencion(a, d, salto) {
+  const p = d.paciente, prof = d.profesional, seg = a.tipo === "seguimiento", tema = d.tema || "adultos";
+  const firma = `<div class="firma">${d.firma ? `<img src="${d.firma}" alt="Firma">` : '<div style="height:17mm"></div>'}<div class="linea"><strong>${esc(prof.nombre)}</strong><br>${esc(prof.titulo)}<br>T.P. ${esc(prof.tp)}</div></div>`;
+  let h = `<div class="atn${salto ? " salto" : ""}"><div class="fondo-p1"><img class="fondo arriba" src="arte/fondo-${tema}-arriba.webp" alt=""></div><div class="h-cab"><div class="txt"><div class="h-var">${seg ? "Nota de evolución psicológica" : "Historia clínica psicológica"}</div>
+    <h1>${esc(p.nombre)}</h1><div class="h-sub">${esc(tipoEt(a))} · ${esc(fechaLarga(a.atencion.fecha))}</div>
+    <div class="h-prof"><b>${esc(prof.nombre)}</b> · ${esc(prof.titulo)} · T.P. ${esc(prof.tp)}</div></div></div>`;
+  h += `<h2>Datos de identificación</h2>${datosTabla(p, a)}`;
+  if ((a.atencion.motivo || "").trim()) h += `<h2>${seg ? "Foco de la sesión" : "Motivo de consulta"}</h2><p class="cita">${esc(a.atencion.motivo.trim())}</p>`;
+  h += `<h2>${seg ? "Evolución (informe de la sesión)" : "Historia clínica (informe de la sesión)"}</h2>${(a.granola || "").trim() ? md(a.granola) : '<p class="nota">No se adjuntó el informe de la sesión.</p>'}`;
+  h += `<h2>Examen mental</h2>${eemTabla(a.examen)}`;
+  if ((a.instrumentos || []).length) h += `<h2>Instrumentos aplicados</h2>${instTarjetas(a.instrumentos)}`;
+  h += `<h2>Impresión diagnóstica</h2>${impresionTabla(a)}`;
+  if ((a.observaciones || "").trim()) h += `<h3>Observaciones</h3>${md(a.observaciones)}`;
+  if ((a.recomendaciones || "").trim()) {
+    h += `<div class="cierre-atencion"><h2>Recomendaciones para la próxima sesión</h2>${md(a.recomendaciones)}${fichasTareaHtml(a)}${firma}</div>`;
+  } else {
+    h += firma;
+  }
+  return h + "</div>";
+}
+
+$("#frm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const err = $("#err"), btn = $("#btn");
+  const dn = normDoc($("#doc").value), cn = normCod($("#cod").value);
+  if (!dn || !cn) { err.textContent = "Ingresa tu documento y el código de acceso."; return; }
+  err.textContent = ""; btn.disabled = true; btn.textContent = "Verificando…";
+  try {
+    const { db, fsMod } = await iniciarFb();
+    const snap = await fsMod.getDoc(fsMod.doc(db, "entregas", await hashDoc(dn)));
+    if (!snap.exists()) throw new Error("no");
+    const datos = await descifrarEntrega(dn, cn, snap.data());
+    datosActuales = datos;
+    const tema = datos.tema || "adultos";
+    const contenido = datos.atenciones.map((a, i) => hojaAtencion(a, datos, i > 0)).join("");
+    $("#res-nombre").textContent = datos.paciente.nombre;
+    $("#res-meta").textContent = `${datos.atenciones.length} ${datos.atenciones.length === 1 ? "atención" : "atenciones"} · Historia clínica psicológica`;
+    $("#vista").className = "hoja t-" + tema;
+    $("#vista").innerHTML = contenido;
+    $("#acceso").hidden = true;
+    $("#resultado").hidden = false;
+  } catch {
+    err.textContent = "No se encontró una historia disponible con esos datos o el enlace ya venció. Si necesitas una copia nueva, solicítala a tu psicólogo.";
+  } finally {
+    btn.disabled = false; btn.textContent = "Consultar historia clínica";
+  }
+});
+
+$("#imprimir").addEventListener("click", () => {
+  if (!datosActuales) return;
+  const tema = datosActuales.tema || "adultos";
+  const sinFondo = datosActuales.conFondo === false ? " sin-fondo" : "";
+  $("#hoja").className = "hoja t-" + tema + sinFondo;
+  $("#hoja").innerHTML = `<img class="fondo abajo" src="arte/fondo-${tema}-abajo.webp" alt="">` + datosActuales.atenciones.map((a, i) => hojaAtencion(a, datosActuales, i > 0)).join("");
+  const t = document.title;
+  document.title = `Historia clínica - ${datosActuales.paciente.nombre}`.replace(/[\\/:*?"<>|]/g, "-");
+  document.body.dataset.hoja = "1";
+  const fin = () => { delete document.body.dataset.hoja; document.title = t; window.removeEventListener("afterprint", fin); };
+  window.addEventListener("afterprint", fin);
+  const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
+  Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+});
+
+$("#salir").addEventListener("click", () => {
+  datosActuales = null;
+  $("#vista").innerHTML = ""; $("#hoja").innerHTML = "";
+  $("#cod").value = ""; $("#err").textContent = "";
+  $("#resultado").hidden = true; $("#acceso").hidden = false;
+});
+</script>
+</body>
+</html>

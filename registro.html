@@ -415,6 +415,59 @@ const Almacen = (() => {
   async function borrar(tipo, id) { await borrarRaw(tipo, id); }
   async function leer(tipo, id) { const t = await leerRaw(tipo, id); return t ? descifrar(t) : null; }
 
+  // ---------- Entregas cifradas para pacientes (solo historia clínica, 7 días, revocable) ----------
+  const normDoc = d => String(d || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+  async function hashDoc(d) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("jb-entrega-v1:" + normDoc(d)));
+    return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  function generarCodigo() {
+    const alfa = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const r = crypto.getRandomValues(new Uint8Array(8));
+    const s = Array.from(r, b => alfa[b % alfa.length]).join("");
+    return s.slice(0, 4) + "-" + s.slice(4);
+  }
+  async function publicarEntrega(documento, payload, dias = 7) {
+    if (modo !== "nube" || !usuario) throw new Error("Para compartir la historia en línea debe abrir el registro en modo Nube (Firebase).");
+    const dn = normDoc(documento);
+    if (!dn) throw new Error("El paciente no tiene número de documento registrado.");
+    const { db, fsMod } = await iniciarFirebase();
+    const id = await hashDoc(dn);
+    const codigo = generarCodigo();
+    const sal = crypto.getRandomValues(new Uint8Array(16));
+    const k = await derivar(dn + ":" + codigo.replace(/-/g, ""), sal, ITER);
+    const cifrado = await cifrar(payload, k);
+    const ahora = new Date();
+    const expira = new Date(ahora.getTime() + dias * 86400000);
+    await fsMod.setDoc(fsMod.doc(db, "entregas", id), {
+      v: 1,
+      iter: ITER,
+      sal: b64(sal),
+      cifrado,
+      creado: ahora.toISOString(),
+      expira: fsMod.Timestamp.fromDate(expira)
+    });
+    return { codigo, expira: expira.toISOString() };
+  }
+  async function estadoEntrega(documento) {
+    if (modo !== "nube" || !usuario) return null;
+    const dn = normDoc(documento);
+    if (!dn) return null;
+    const { db, fsMod } = await iniciarFirebase();
+    const snap = await fsMod.getDoc(fsMod.doc(db, "entregas", await hashDoc(dn)));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const exp = d.expira && typeof d.expira.toDate === "function" ? d.expira.toDate() : new Date(d.expira);
+    return { creado: d.creado, expira: exp.toISOString(), vigente: Date.now() < exp.getTime() };
+  }
+  async function revocarEntrega(documento) {
+    if (modo !== "nube" || !usuario) return;
+    const dn = normDoc(documento);
+    if (!dn) return;
+    const { db, fsMod } = await iniciarFirebase();
+    await fsMod.deleteDoc(fsMod.doc(db, "entregas", await hashDoc(dn)));
+  }
+
   // ---------- Respaldo cifrado (exportar / importar / migrar) ----------
   async function exportarRespaldo(colecciones = ["pacientes", "atenciones", "planes", "config"]) {
     const c = claveMeta || await leerClaveRaw();
@@ -603,6 +656,7 @@ const Almacen = (() => {
   return {
     soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, modoActual,
     nuevoId, guardar, listar, leer, borrar, exportarRespaldo, importarRespaldo,
+    publicarEntrega, estadoEntrega, revocarEntrega,
     _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { modo = "local"; carpeta = c; clave = k; } }
   };
 })();
@@ -745,13 +799,14 @@ function pintarFicha(editar) {
     return;
   }
   $("#ficha").innerHTML = `<h2 style="margin-bottom:2px">${esc(p.nombre)}</h2><p class="meta">${esc(p.tipoDoc || "")} ${esc(p.documento || "")}${e != null ? ` · ${e} años` : ""}${p.aseguradora ? " · " + esc(p.aseguradora) : ""}${p.telefono ? " · " + esc(p.telefono) : ""}</p>
-    <div class="fila" style="margin-top:10px"><a class="boton prim" href="./#seg=${p.id}&ms=1">Nuevo seguimiento</a><button type="button" class="sec" data-historia>Exportar historia completa (PDF)</button>${planesDe(p.id).length ? '<button type="button" class="sec" data-plan-ver>Formulación y plan</button>' : ""}<button type="button" class="sec" data-editar>Editar datos</button><button type="button" class="basura" data-borrar-paciente title="Borrar paciente y toda su historia" aria-label="Borrar paciente y toda su historia">${PAPELERA}</button></div>`;
+    <div class="fila" style="margin-top:10px"><a class="boton prim" href="./#seg=${p.id}&ms=1">Nuevo seguimiento</a><button type="button" class="sec" data-historia>Exportar historia completa (PDF)</button>${Almacen.modoActual && Almacen.modoActual() === "nube" ? '<button type="button" class="sec" data-compartir>Compartir historia</button>' : ""}${planesDe(p.id).length ? '<button type="button" class="sec" data-plan-ver>Formulación y plan</button>' : ""}<button type="button" class="sec" data-editar>Editar datos</button><button type="button" class="basura" data-borrar-paciente title="Borrar paciente y toda su historia" aria-label="Borrar paciente y toda su historia">${PAPELERA}</button></div>`;
 }
 $("#ficha").addEventListener("click", async e => {
   if (e.target.closest("[data-editar]")) return pintarFicha(true);
   if (e.target.closest("[data-cancelar]")) return pintarFicha();
   if (e.target.closest("[data-plan-ver]")) { const c = $("#plan-paciente"); c.hidden = !c.hidden; if (!c.hidden) { pintarPlan(); c.scrollIntoView({ behavior: "smooth", block: "start" }); } return; }
   if (e.target.closest("[data-historia]")) return exportar(atenciones.filter(a => a.pacienteId === actual.id && !a.ilegible).sort(orden), `Historia clínica - ${actual.nombre}`);
+  if (e.target.closest("[data-compartir]")) return abrirCompartir();
   if (e.target.closest("[data-guardar-ficha]")) {
     $("#ficha").querySelectorAll("[data-c]").forEach(i => { actual[i.dataset.c] = i.value.trim(); });
     actual.actualizado = new Date().toISOString();
@@ -995,6 +1050,97 @@ function exportarPlan(pl, partes = "ambos") {
   const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
   Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
 }
+
+// ---------- Compartir historia clínica con el paciente (solo atenciones, 7 días, revocable) ----------
+async function abrirCompartir() {
+  const p = actual;
+  if (!p) return;
+  if (!(p.documento || "").trim()) { alert("Primero registre el número de documento del paciente (botón «Editar datos»)."); return; }
+  const lista = atenciones.filter(a => a.pacienteId === p.id && !a.ilegible).sort(orden);
+  if (!lista.length) { alert("Este paciente aún no tiene atenciones registradas."); return; }
+  let d = document.getElementById("comp-dlg");
+  if (!d) {
+    d = document.createElement("dialog"); d.id = "comp-dlg";
+    d.style.cssText = "border:0;border-radius:14px;padding:22px;max-width:470px;width:calc(100% - 32px);box-shadow:0 12px 40px rgba(0,0,0,.25);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#16232b";
+    document.body.appendChild(d);
+  }
+  const urlPortal = "https://juanboya7.github.io/consulta-diagnostica/descarga.html";
+  const fmtExp = iso => new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
+  const render = (html) => { d.innerHTML = html; if (!d.open) d.showModal(); };
+  render(`<h2 style="margin:0 0 8px;color:#134349">Compartir historia clínica</h2><p class="meta">Consultando estado…</p>`);
+  let est = null;
+  try { est = await Almacen.estadoEntrega(p.documento); } catch {}
+
+  const mostrarInicio = (estado, aviso) => {
+    const activo = estado && estado.vigente;
+    render(`<h2 style="margin:0 0 6px;color:#134349">Compartir historia clínica</h2>
+      <p style="margin:6px 0;color:#4b5c63;font-size:.93rem">Paciente: <strong>${esc(p.nombre)}</strong> (${esc(p.tipoDoc || "")} ${esc(p.documento)})</p>
+      <p style="margin:6px 0;color:#4b5c63;font-size:.9rem">Se comparte <strong>únicamente la historia clínica</strong> (${lista.length} ${lista.length === 1 ? "atención" : "atenciones"}), cifrada con un código único. La formulación y el plan de intervención nunca se incluyen.</p>
+      ${activo ? `<p style="background:#e9f4f5;color:#134349;padding:9px 11px;border-radius:8px;font-size:.9rem;margin:10px 0"><strong>Acceso activo</strong> · vence automáticamente el ${esc(fmtExp(estado.expira))}.</p>` : `<p style="background:#f5f6f6;color:#4b5c63;padding:9px 11px;border-radius:8px;font-size:.9rem;margin:10px 0">Sin enlace activo en este momento.</p>`}
+      ${aviso ? `<p style="color:#134349;font-size:.88rem;margin:8px 0">${esc(aviso)}</p>` : ""}
+      <div class="fila" style="justify-content:flex-end;margin-top:14px">
+        <button type="button" class="sec" data-cerrar>Cerrar</button>
+        ${activo ? '<button type="button" class="sec" style="color:#a3342b" data-revocar>Revocar acceso</button>' : ""}
+        <button type="button" class="prim" data-gen>${activo ? "Renovar código (7 días)" : "Habilitar descarga (7 días)"}</button>
+      </div>`);
+    d.querySelector("[data-cerrar]").onclick = () => d.close();
+    const bRev = d.querySelector("[data-revocar]");
+    if (bRev) bRev.onclick = async () => {
+      bRev.disabled = true; bRev.textContent = "Revocando…";
+      try { await Almacen.revocarEntrega(p.documento); mostrarInicio(null, "Acceso revocado: el paciente ya no puede descargar la historia."); }
+      catch (err) { alert("No se pudo revocar: " + err.message); bRev.disabled = false; bRev.textContent = "Revocar acceso"; }
+    };
+    d.querySelector("[data-gen]").onclick = async () => {
+      const b = d.querySelector("[data-gen]"); b.disabled = true; b.textContent = "Cifrando y publicando…";
+      try {
+        const payload = {
+          v: 1,
+          generado: new Date().toISOString(),
+          profesional: PROFESIONAL,
+          firma: FIRMA || null,
+          tema: temaDe(lista[0], p),
+          conFondo: $("#con-fondo").checked,
+          paciente: {
+            nombre: p.nombre || "", tipoDoc: p.tipoDoc || "", documento: p.documento || "",
+            nacimiento: p.nacimiento || "", sexo: p.sexo || "", genero: p.genero || "",
+            escolaridad: p.escolaridad || "", ocupacion: p.ocupacion || "", estadoCivil: p.estadoCivil || "",
+            residencia: p.residencia || "", telefono: p.telefono || "", aseguradora: p.aseguradora || "",
+            acudiente: p.acudiente || "", remite: p.remite || ""
+          },
+          atenciones: lista.map(a => ({
+            tipo: a.tipo, sesion: a.sesion, pob: a.pob, edadRango: a.edadRango, escenario: a.escenario,
+            atencion: a.atencion, granola: a.granola || "", examen: a.examen || "",
+            instrumentos: a.instrumentos || [], impresion: a.impresion || [],
+            observaciones: a.observaciones || "", recomendaciones: a.recomendaciones || "",
+            tareasIniciales: a.tareasIniciales || []
+          }))
+        };
+        const res = await Almacen.publicarEntrega(p.documento, payload, 7);
+        const msgWa = `Hola ${p.nombre.split(" ")[0]}, aquí puedes consultar y descargar tu historia clínica en PDF:\n${urlPortal}\n\n• Documento: ${p.documento}\n• Código de acceso: ${res.codigo}\n\nEste enlace es personal y estará disponible hasta el ${fmtExp(res.expira)}.`;
+        render(`<h2 style="margin:0 0 6px;color:#134349">Acceso habilitado (7 días)</h2>
+          <p style="margin:6px 0;color:#4b5c63;font-size:.9rem">Comparte estos datos con <strong>${esc(p.nombre)}</strong>. El código no se vuelve a mostrar; si se pierde, puedes generar uno nuevo.</p>
+          <div style="background:#f3f7f7;border:1px solid #d7e3e4;border-radius:10px;padding:12px;margin:10px 0">
+            <div style="font-size:.82rem;color:#4b5c63">Enlace del portal</div>
+            <div style="font-size:.88rem;word-break:break-all;margin-bottom:8px"><a href="${urlPortal}" target="_blank" rel="noopener">${urlPortal}</a></div>
+            <div style="font-size:.82rem;color:#4b5c63">Código de acceso único</div>
+            <div style="font-size:1.45rem;font-weight:700;letter-spacing:.08em;color:#134349;font-family:ui-monospace,Consolas,monospace">${esc(res.codigo)}</div>
+            <div style="font-size:.8rem;color:#4b5c63;margin-top:6px">Vence el ${esc(fmtExp(res.expira))} (o antes si lo revocas).</div>
+          </div>
+          <div class="fila" style="justify-content:flex-end;margin-top:12px">
+            <button type="button" class="sec" data-cerrar>Cerrar</button>
+            <button type="button" class="prim" data-copiar>Copiar mensaje para WhatsApp</button>
+          </div>`);
+        d.querySelector("[data-cerrar]").onclick = () => d.close();
+        d.querySelector("[data-copiar]").onclick = async () => {
+          const bc = d.querySelector("[data-copiar]");
+          try { await navigator.clipboard.writeText(msgWa); bc.textContent = "Copiado ✓"; }
+          catch { prompt("Copie el mensaje:", msgWa); }
+        };
+      } catch (err) { alert("No se pudo habilitar la descarga: " + err.message); mostrarInicio(est); }
+    };
+  };
+  mostrarInicio(est);
+}
 function exportar(lista, titulo) {
   if (!lista.length) return;
   if (!FIRMA && !confirm("Aún no ha cargado su firma en el registro (botón «Cargar firma»). ¿Exportar sin la imagen de la firma?")) return;
@@ -1010,6 +1156,97 @@ function exportar(lista, titulo) {
   // Imprimir cuando las ilustraciones ya cargaron (si alguna falla, se imprime igual).
   const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
   Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+}
+
+// ---------- Compartir historia clínica con el paciente (solo atenciones, 7 días, revocable) ----------
+async function abrirCompartir() {
+  const p = actual;
+  if (!p) return;
+  if (!(p.documento || "").trim()) { alert("Primero registre el número de documento del paciente (botón «Editar datos»)."); return; }
+  const lista = atenciones.filter(a => a.pacienteId === p.id && !a.ilegible).sort(orden);
+  if (!lista.length) { alert("Este paciente aún no tiene atenciones registradas."); return; }
+  let d = document.getElementById("comp-dlg");
+  if (!d) {
+    d = document.createElement("dialog"); d.id = "comp-dlg";
+    d.style.cssText = "border:0;border-radius:14px;padding:22px;max-width:470px;width:calc(100% - 32px);box-shadow:0 12px 40px rgba(0,0,0,.25);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#16232b";
+    document.body.appendChild(d);
+  }
+  const urlPortal = "https://juanboya7.github.io/consulta-diagnostica/descarga.html";
+  const fmtExp = iso => new Date(iso).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
+  const render = (html) => { d.innerHTML = html; if (!d.open) d.showModal(); };
+  render(`<h2 style="margin:0 0 8px;color:#134349">Compartir historia clínica</h2><p class="meta">Consultando estado…</p>`);
+  let est = null;
+  try { est = await Almacen.estadoEntrega(p.documento); } catch {}
+
+  const mostrarInicio = (estado, aviso) => {
+    const activo = estado && estado.vigente;
+    render(`<h2 style="margin:0 0 6px;color:#134349">Compartir historia clínica</h2>
+      <p style="margin:6px 0;color:#4b5c63;font-size:.93rem">Paciente: <strong>${esc(p.nombre)}</strong> (${esc(p.tipoDoc || "")} ${esc(p.documento)})</p>
+      <p style="margin:6px 0;color:#4b5c63;font-size:.9rem">Se comparte <strong>únicamente la historia clínica</strong> (${lista.length} ${lista.length === 1 ? "atención" : "atenciones"}), cifrada con un código único. La formulación y el plan de intervención nunca se incluyen.</p>
+      ${activo ? `<p style="background:#e9f4f5;color:#134349;padding:9px 11px;border-radius:8px;font-size:.9rem;margin:10px 0"><strong>Acceso activo</strong> · vence automáticamente el ${esc(fmtExp(estado.expira))}.</p>` : `<p style="background:#f5f6f6;color:#4b5c63;padding:9px 11px;border-radius:8px;font-size:.9rem;margin:10px 0">Sin enlace activo en este momento.</p>`}
+      ${aviso ? `<p style="color:#134349;font-size:.88rem;margin:8px 0">${esc(aviso)}</p>` : ""}
+      <div class="fila" style="justify-content:flex-end;margin-top:14px">
+        <button type="button" class="sec" data-cerrar>Cerrar</button>
+        ${activo ? '<button type="button" class="sec" style="color:#a3342b" data-revocar>Revocar acceso</button>' : ""}
+        <button type="button" class="prim" data-gen>${activo ? "Renovar código (7 días)" : "Habilitar descarga (7 días)"}</button>
+      </div>`);
+    d.querySelector("[data-cerrar]").onclick = () => d.close();
+    const bRev = d.querySelector("[data-revocar]");
+    if (bRev) bRev.onclick = async () => {
+      bRev.disabled = true; bRev.textContent = "Revocando…";
+      try { await Almacen.revocarEntrega(p.documento); mostrarInicio(null, "Acceso revocado: el paciente ya no puede descargar la historia."); }
+      catch (err) { alert("No se pudo revocar: " + err.message); bRev.disabled = false; bRev.textContent = "Revocar acceso"; }
+    };
+    d.querySelector("[data-gen]").onclick = async () => {
+      const b = d.querySelector("[data-gen]"); b.disabled = true; b.textContent = "Cifrando y publicando…";
+      try {
+        const payload = {
+          v: 1,
+          generado: new Date().toISOString(),
+          profesional: PROFESIONAL,
+          firma: FIRMA || null,
+          tema: temaDe(lista[0], p),
+          conFondo: $("#con-fondo").checked,
+          paciente: {
+            nombre: p.nombre || "", tipoDoc: p.tipoDoc || "", documento: p.documento || "",
+            nacimiento: p.nacimiento || "", sexo: p.sexo || "", genero: p.genero || "",
+            escolaridad: p.escolaridad || "", ocupacion: p.ocupacion || "", estadoCivil: p.estadoCivil || "",
+            residencia: p.residencia || "", telefono: p.telefono || "", aseguradora: p.aseguradora || "",
+            acudiente: p.acudiente || "", remite: p.remite || ""
+          },
+          atenciones: lista.map(a => ({
+            tipo: a.tipo, sesion: a.sesion, pob: a.pob, edadRango: a.edadRango, escenario: a.escenario,
+            atencion: a.atencion, granola: a.granola || "", examen: a.examen || "",
+            instrumentos: a.instrumentos || [], impresion: a.impresion || [],
+            observaciones: a.observaciones || "", recomendaciones: a.recomendaciones || "",
+            tareasIniciales: a.tareasIniciales || []
+          }))
+        };
+        const res = await Almacen.publicarEntrega(p.documento, payload, 7);
+        const msgWa = `Hola ${p.nombre.split(" ")[0]}, aquí puedes consultar y descargar tu historia clínica en PDF:\n${urlPortal}\n\n• Documento: ${p.documento}\n• Código de acceso: ${res.codigo}\n\nEste enlace es personal y estará disponible hasta el ${fmtExp(res.expira)}.`;
+        render(`<h2 style="margin:0 0 6px;color:#134349">Acceso habilitado (7 días)</h2>
+          <p style="margin:6px 0;color:#4b5c63;font-size:.9rem">Comparte estos datos con <strong>${esc(p.nombre)}</strong>. El código no se vuelve a mostrar; si se pierde, puedes generar uno nuevo.</p>
+          <div style="background:#f3f7f7;border:1px solid #d7e3e4;border-radius:10px;padding:12px;margin:10px 0">
+            <div style="font-size:.82rem;color:#4b5c63">Enlace del portal</div>
+            <div style="font-size:.88rem;word-break:break-all;margin-bottom:8px"><a href="${urlPortal}" target="_blank" rel="noopener">${urlPortal}</a></div>
+            <div style="font-size:.82rem;color:#4b5c63">Código de acceso único</div>
+            <div style="font-size:1.45rem;font-weight:700;letter-spacing:.08em;color:#134349;font-family:ui-monospace,Consolas,monospace">${esc(res.codigo)}</div>
+            <div style="font-size:.8rem;color:#4b5c63;margin-top:6px">Vence el ${esc(fmtExp(res.expira))} (o antes si lo revocas).</div>
+          </div>
+          <div class="fila" style="justify-content:flex-end;margin-top:12px">
+            <button type="button" class="sec" data-cerrar>Cerrar</button>
+            <button type="button" class="prim" data-copiar>Copiar mensaje para WhatsApp</button>
+          </div>`);
+        d.querySelector("[data-cerrar]").onclick = () => d.close();
+        d.querySelector("[data-copiar]").onclick = async () => {
+          const bc = d.querySelector("[data-copiar]");
+          try { await navigator.clipboard.writeText(msgWa); bc.textContent = "Copiado ✓"; }
+          catch { prompt("Copie el mensaje:", msgWa); }
+        };
+      } catch (err) { alert("No se pudo habilitar la descarga: " + err.message); mostrarInicio(est); }
+    };
+  };
+  mostrarInicio(est);
 }
 </script>
 </body>

@@ -11021,6 +11021,59 @@ const Almacen = (() => {
   async function borrar(tipo, id) { await borrarRaw(tipo, id); }
   async function leer(tipo, id) { const t = await leerRaw(tipo, id); return t ? descifrar(t) : null; }
 
+  // ---------- Entregas cifradas para pacientes (solo historia clínica, 7 días, revocable) ----------
+  const normDoc = d => String(d || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+  async function hashDoc(d) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("jb-entrega-v1:" + normDoc(d)));
+    return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  function generarCodigo() {
+    const alfa = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const r = crypto.getRandomValues(new Uint8Array(8));
+    const s = Array.from(r, b => alfa[b % alfa.length]).join("");
+    return s.slice(0, 4) + "-" + s.slice(4);
+  }
+  async function publicarEntrega(documento, payload, dias = 7) {
+    if (modo !== "nube" || !usuario) throw new Error("Para compartir la historia en línea debe abrir el registro en modo Nube (Firebase).");
+    const dn = normDoc(documento);
+    if (!dn) throw new Error("El paciente no tiene número de documento registrado.");
+    const { db, fsMod } = await iniciarFirebase();
+    const id = await hashDoc(dn);
+    const codigo = generarCodigo();
+    const sal = crypto.getRandomValues(new Uint8Array(16));
+    const k = await derivar(dn + ":" + codigo.replace(/-/g, ""), sal, ITER);
+    const cifrado = await cifrar(payload, k);
+    const ahora = new Date();
+    const expira = new Date(ahora.getTime() + dias * 86400000);
+    await fsMod.setDoc(fsMod.doc(db, "entregas", id), {
+      v: 1,
+      iter: ITER,
+      sal: b64(sal),
+      cifrado,
+      creado: ahora.toISOString(),
+      expira: fsMod.Timestamp.fromDate(expira)
+    });
+    return { codigo, expira: expira.toISOString() };
+  }
+  async function estadoEntrega(documento) {
+    if (modo !== "nube" || !usuario) return null;
+    const dn = normDoc(documento);
+    if (!dn) return null;
+    const { db, fsMod } = await iniciarFirebase();
+    const snap = await fsMod.getDoc(fsMod.doc(db, "entregas", await hashDoc(dn)));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const exp = d.expira && typeof d.expira.toDate === "function" ? d.expira.toDate() : new Date(d.expira);
+    return { creado: d.creado, expira: exp.toISOString(), vigente: Date.now() < exp.getTime() };
+  }
+  async function revocarEntrega(documento) {
+    if (modo !== "nube" || !usuario) return;
+    const dn = normDoc(documento);
+    if (!dn) return;
+    const { db, fsMod } = await iniciarFirebase();
+    await fsMod.deleteDoc(fsMod.doc(db, "entregas", await hashDoc(dn)));
+  }
+
   // ---------- Respaldo cifrado (exportar / importar / migrar) ----------
   async function exportarRespaldo(colecciones = ["pacientes", "atenciones", "planes", "config"]) {
     const c = claveMeta || await leerClaveRaw();
@@ -11209,6 +11262,7 @@ const Almacen = (() => {
   return {
     soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, modoActual,
     nuevoId, guardar, listar, leer, borrar, exportarRespaldo, importarRespaldo,
+    publicarEntrega, estadoEntrega, revocarEntrega,
     _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { modo = "local"; carpeta = c; clave = k; } }
   };
 })();
