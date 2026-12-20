@@ -11871,6 +11871,26 @@ function iaPlanDocGuardar() {
   if (!iaPlanDoc) return {};
   return { enfoque: iaPlanDoc.enfoque, fichas: iaPlanDoc.fichas.filter(f => f.incluir).map(({ incluir, ...f }) => f), guias: iaPlanDoc.guias, lecturas: iaPlanDoc.lecturas };
 }
+// Fichas que el clínico marcó explícitamente para incluir en la historia clínica (del plan y de acuerdos en vivo).
+function iaFichasHistoria() {
+  const mapa = new Map(), P = pob();
+  if (iaPlanDoc && Array.isArray(iaPlanDoc.fichas)) {
+    for (const f of iaPlanDoc.fichas) {
+      if (!f.incluir || !f.url) continue;
+      mapa.set(f.url, { k: f.k || "", t: f.t, c: f.c || "", url: f.url, uso: f.uso || "", pob: P });
+    }
+  }
+  if (typeof TAREAS_INICIALES !== "undefined" && TAREAS_INICIALES[P]) {
+    for (const [texto] of iaAcuerdosVivo) {
+      for (const t of Object.values(TAREAS_INICIALES[P])) {
+        if (t && t.texto && t.texto.trim() === texto.trim() && t.ficha && t.ficha.url && !mapa.has(t.ficha.url)) {
+          mapa.set(t.ficha.url, { k: t.ficha.k || "", t: t.ficha.t, c: t.ficha.c || "", url: t.ficha.url, uso: t.ficha.uso || "", pob: P });
+        }
+      }
+    }
+  }
+  return [...mapa.values()];
+}
 // En un seguimiento, el plan vigente vuelve con sus fichas y lecturas.
 function iaCargarPlanDoc(pl) {
   iaPlanDoc = pl && (pl.fichas || pl.guias || pl.lecturas) ? { enfoque: pl.enfoque || "", fichas: (pl.fichas || []).map(f => ({ ...f, incluir: true })), guias: pl.guias || [], lecturas: pl.lecturas || [] } : null;
@@ -12376,7 +12396,7 @@ $("#guardar").addEventListener("click", async () => {
       id: atencionId, pacienteId: pacienteGuardado.id, tipo: modo, sesion, guardado: new Date().toISOString(),
       atencion: { ...atencion }, paciente: { ...pacienteGuardado }, pob: pob(),
       escenario: $("#esc").value ? $("#esc").selectedOptions[0].text : "", edadRango: $("#campo-edad").hidden ? "" : ($("#edad").selectedOptions[0] || {}).text || "",
-      ruta: resumenRuta(), examen: textoExamen(), instrumentos: instIncluidos(), granola: $("#granola").value, recomendaciones: textoRecomendaciones(), tareasIniciales: tareasGuardadas(), impresion: impresionGuardada(), observaciones: $("#imp-obs").value, ia: iaGuardada(), planId: ($("#plan-texto").value.trim() || $("#formulacion-texto").value.trim()) ? "pl-" + atencionId : null,
+      ruta: resumenRuta(), examen: textoExamen(), instrumentos: instIncluidos(), granola: $("#granola").value, recomendaciones: textoRecomendaciones(), tareasIniciales: tareasGuardadas(), fichas: typeof iaFichasHistoria === "function" ? iaFichasHistoria() : [], impresion: impresionGuardada(), observaciones: $("#imp-obs").value, ia: iaGuardada(), planId: ($("#plan-texto").value.trim() || $("#formulacion-texto").value.trim()) ? "pl-" + atencionId : null,
       estado: { ruta, eem: Object.fromEntries(Object.entries(eem).map(([k, s]) => [k, [...s]])), eemTocados: [...eemTocado], eemRevisado, instAplicados, cierreSesion: cierreApuntes(), elegidas: [...elegidas], marcas, imp,
         // Criterios tal como quedaron (tarjeta y ruta juntas): el siguiente seguimiento parte de aquí.
         efectivas: Object.fromEntries(elegidas.map(id => [id, Object.fromEntries(indices(id).map(k => {

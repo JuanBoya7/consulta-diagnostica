@@ -437,13 +437,24 @@ function instTarjetas(lista) {
 }
 function fichasTareaHtml(a) {
   const fichas = new Map();
+  const okUrl = u => /^https:\/\/juanboya7\.github\.io\/seminario-clinico\/fichas(?:-infancia)?\/[a-z0-9-]+\.pdf$/.test(u || "");
+  for (const f of a.fichas || []) {
+    if (f?.t && okUrl(f.url)) fichas.set(f.url, f);
+  }
   for (const tarea of a.tareasIniciales || []) {
     const f = tarea.ficha;
-    if (f?.t && /^https:\/\/juanboya7\.github\.io\/seminario-clinico\/fichas(?:-infancia)?\/[a-z0-9-]+\.pdf$/.test(f.url)) fichas.set(f.url, f);
+    if (f?.t && okUrl(f.url) && !fichas.has(f.url)) fichas.set(f.url, f);
   }
   if (!fichas.size) return "";
-  return '<div class="fichas-tarea"><h3>Fichas para la tarea</h3><ul>' +
-    [...fichas.values()].map(f => `<li><a href="${esc(f.url)}" rel="noreferrer">${esc(f.t)}</a>${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
+  const gPob = (a.pob === "infancia") ? "infancia" : "adultos";
+  return '<div class="fichas-tarea"><h3>Fichas y recursos para la tarea</h3><ul>' +
+    [...fichas.values()].map(f => {
+      const web = f.k ? `https://juanboya7.github.io/seminario-clinico/ficha.html?g=${f.pob === "infancia" ? "infancia" : gPob}&f=${encodeURIComponent(f.k)}` : "";
+      const enlace = web
+        ? `<a href="${esc(web)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a> (<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">PDF</a>)`
+        : `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a>`;
+      return `<li>${enlace}${f.uso ? ' · ' + esc(f.uso) : ''}</li>`;
+    }).join("") + '</ul></div>';
 }
 function hojaAtencion(a, d, salto) {
   const p = d.paciente, prof = d.profesional, seg = a.tipo === "seguimiento", tema = d.tema || "adultos";
@@ -458,8 +469,9 @@ function hojaAtencion(a, d, salto) {
   if ((a.instrumentos || []).length) h += `<h2>Instrumentos aplicados</h2>${instTarjetas(a.instrumentos)}`;
   h += `<h2>Impresión diagnóstica</h2>${impresionTabla(a)}`;
   if ((a.observaciones || "").trim()) h += `<h3>Observaciones</h3>${md(a.observaciones)}`;
-  if ((a.recomendaciones || "").trim()) {
-    h += `<div class="cierre-atencion"><h2>Recomendaciones para la próxima sesión</h2>${md(a.recomendaciones)}${fichasTareaHtml(a)}${firma}</div>`;
+  const fichasH = fichasTareaHtml(a);
+  if ((a.recomendaciones || "").trim() || fichasH) {
+    h += `<div class="cierre-atencion"><h2>Recomendaciones para la próxima sesión</h2>${(a.recomendaciones || "").trim() ? md(a.recomendaciones) : ""}${fichasH}${firma}</div>`;
   } else {
     h += firma;
   }
