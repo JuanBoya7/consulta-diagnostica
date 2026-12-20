@@ -100,6 +100,11 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
 .pie-marca-izq{display:flex;align-items:center;gap:10px}
 .pie-marca-izq img{height:22px;width:auto;opacity:.9}
 .pie-marca a{color:var(--principal);font-weight:600;text-decoration:none}
+.rec-barra{background:rgba(250,247,241,.94);border:1px solid var(--borde);border-radius:14px;padding:14px 18px;margin-bottom:16px}
+.rec-barra-tit{font-size:.82rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--tinta);margin:0 0 8px}
+.rec-chips{display:flex;flex-wrap:wrap;gap:8px}
+.rec-chip{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:9px;background:#fff;border:1px solid var(--borde);color:var(--principal);font-size:.86rem;font-weight:600;text-decoration:none}
+.rec-chip:hover{background:var(--agua);border-color:var(--principal)}
 
 @media (max-width:740px){
   .portal-card{grid-template-columns:1fr}
@@ -238,6 +243,7 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
         <button type="button" class="sec" id="salir">Cerrar</button>
       </div>
     </header>
+    <div id="recursos-box" class="rec-barra" hidden></div>
     <div class="vista"><div id="vista" class="hoja"></div></div>
     <footer class="pie-marca">
       <div class="pie-marca-izq">
@@ -322,6 +328,23 @@ async function construirPdfArchivo(d) {
     const pdf = await worker.get("pdf");
     const total = pdf.internal.getNumberOfPages();
     const w = pdf.internal.pageSize.getWidth(), h = pdf.internal.pageSize.getHeight();
+    // Anotar enlaces cliqueables reales (pdf.link) sobre cada <a> del documento rasterizado.
+    const baseRect = cont.getBoundingClientRect();
+    const mmPorPx = (w - 24) / Math.max(1, baseRect.width);
+    const altoUtilMm = h - 28; // margen sup 12 + inf 16
+    for (const a of cont.querySelectorAll("a[href]")) {
+      const url = a.getAttribute("href");
+      if (!/^https?:\/\//i.test(url || "")) continue;
+      for (const r of a.getClientRects()) {
+        if (r.width < 2 || r.height < 2) continue;
+        const xMm = 12 + (r.left - baseRect.left) * mmPorPx;
+        const yTotalMm = (r.top - baseRect.top) * mmPorPx;
+        const pag = Math.min(total, Math.max(1, Math.floor(yTotalMm / altoUtilMm) + 1));
+        const yPagMm = 12 + (yTotalMm - (pag - 1) * altoUtilMm);
+        pdf.setPage(pag);
+        pdf.link(xMm, yPagMm, r.width * mmPorPx, r.height * mmPorPx, { url });
+      }
+    }
     for (let i = 1; i <= total; i++) {
       pdf.setPage(i);
       pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
@@ -446,15 +469,20 @@ function fichasTareaHtml(a) {
     if (f?.t && okUrl(f.url) && !fichas.has(f.url)) fichas.set(f.url, f);
   }
   if (!fichas.size) return "";
-  const gPob = (a.pob === "infancia") ? "infancia" : "adultos";
   return '<div class="fichas-tarea"><h3>Fichas y recursos para la tarea</h3><ul>' +
-    [...fichas.values()].map(f => {
-      const web = f.k ? `https://juanboya7.github.io/seminario-clinico/ficha.html?g=${f.pob === "infancia" ? "infancia" : gPob}&f=${encodeURIComponent(f.k)}` : "";
-      const enlace = web
-        ? `<a href="${esc(web)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a> (<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">PDF</a>)`
-        : `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a>`;
-      return `<li>${enlace}${f.uso ? ' · ' + esc(f.uso) : ''}</li>`;
-    }).join("") + '</ul></div>';
+    [...fichas.values()].map(f => `<li><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)} (Descargar PDF)</a>${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
+}
+function pintarRecursosDescargables(datos) {
+  const box = $("#recursos-box"); if (!box) return;
+  const okUrl = u => /^https:\/\/juanboya7\.github\.io\/seminario-clinico\/fichas(?:-infancia)?\/[a-z0-9-]+\.pdf$/.test(u || "");
+  const fichas = new Map();
+  for (const a of datos.atenciones || []) {
+    for (const f of a.fichas || []) if (f?.t && okUrl(f.url)) fichas.set(f.url, f);
+    for (const t of a.tareasIniciales || []) if (t?.ficha?.t && okUrl(t.ficha.url) && !fichas.has(t.ficha.url)) fichas.set(t.ficha.url, t.ficha);
+  }
+  if (!fichas.size) { box.hidden = true; box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="rec-barra-tit">Fichas y plantillas descargables</div><div class="rec-chips">${[...fichas.values()].map(f => `<a class="rec-chip" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" download>↓ ${esc(f.t)} (PDF)</a>`).join("")}</div>`;
+  box.hidden = false;
 }
 function hojaAtencion(a, d, salto) {
   const p = d.paciente, prof = d.profesional, seg = a.tipo === "seguimiento", tema = d.tema || "adultos";
@@ -496,6 +524,7 @@ $("#frm").addEventListener("submit", async e => {
     $("#res-meta").textContent = `${datos.atenciones.length} ${datos.atenciones.length === 1 ? "atención" : "atenciones"} · Historia clínica psicológica`;
     $("#vista").className = "hoja t-" + tema;
     $("#vista").innerHTML = contenido;
+    pintarRecursosDescargables(datos);
     $("#raiz").classList.add("con-resultado");
     $("#acceso").hidden = true;
     $("#resultado").hidden = false;
@@ -580,6 +609,7 @@ $("#imprimir").addEventListener("click", () => {
 $("#salir").addEventListener("click", () => {
   datosActuales = null; pdfArchivo = null; pdfPromesa = null;
   $("#vista").innerHTML = ""; $("#hoja").innerHTML = "";
+  if ($("#recursos-box")) { $("#recursos-box").innerHTML = ""; $("#recursos-box").hidden = true; }
   $("#cod").value = ""; $("#err").textContent = "";
   $("#raiz").classList.remove("con-resultado");
   $("#resultado").hidden = true; $("#acceso").hidden = false;

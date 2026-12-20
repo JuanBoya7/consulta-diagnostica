@@ -963,15 +963,8 @@ function fichasTareaHtml(a) {
     if (f?.t && okUrl(f.url) && !fichas.has(f.url)) fichas.set(f.url, f);
   }
   if (!fichas.size) return "";
-  const gPob = (a.pob === "infancia") ? "infancia" : "adultos";
   return '<div class="fichas-tarea"><h3>Fichas y recursos para la tarea</h3><ul>' +
-    [...fichas.values()].map(f => {
-      const web = f.k ? `https://juanboya7.github.io/seminario-clinico/ficha.html?g=${f.pob === "infancia" ? "infancia" : gPob}&f=${encodeURIComponent(f.k)}` : "";
-      const enlace = web
-        ? `<a href="${esc(web)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a> (<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">PDF</a>)`
-        : `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a>`;
-      return `<li>${enlace}${f.uso ? ' · ' + esc(f.uso) : ''}</li>`;
-    }).join("") +
+    [...fichas.values()].map(f => `<li><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)} (Descargar PDF)</a>${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") +
     '</ul></div>';
 }
 function hojaAtencion(a, p, salto) {
