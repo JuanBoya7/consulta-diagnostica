@@ -10795,28 +10795,42 @@ $("#buscar").addEventListener("input", buscar);
 
 
 // ---------- Registro (solo en la versión local; la publicada no lleva nada de esto) ----------
-/* Almacén del registro de atenciones (solo en el equipo; nunca se publica).
+/* Almacén del registro de atenciones (Nube cifrada en Firebase o carpeta local).
 
-   Los registros viven en una carpeta que el clínico elige una vez (File System Access API:
-   Chrome o Edge). La carpeta queda recordada en el navegador (IndexedDB) y cada sesión se
-   pide de nuevo el permiso y la contraseña.
+   En ambos modos todo se cifra en el navegador antes de guardarse (AES-GCM de 256 bits con
+   clave derivada de la contraseña mediante PBKDF2-SHA-256, 310 000 iteraciones y sal propia).
+   La contraseña nunca se guarda ni se envía a la nube: si se olvida, los registros no se
+   pueden abrir.
 
-   Cifrado: AES-GCM de 256 bits con una clave derivada de la contraseña (PBKDF2-SHA-256,
-   310 000 iteraciones, sal propia de la carpeta). La contraseña no se guarda en ningún
-   lado: si se olvida, los registros no se pueden abrir.
-
-   Carpeta:
-     clave.json               sal, iteraciones y una prueba cifrada para validar la contraseña
-     pacientes/<id>.jbr       datos de identificación del paciente (cifrados)
-     atenciones/<id>.jbr      cada atención: consulta inicial o seguimiento (cifrada)
-   Los nombres de archivo no llevan datos del paciente. */
+   Estructura lógica:
+     clave (meta/clave o clave.json)   sal, iteraciones y prueba cifrada para validar contraseña
+     pacientes/<id>                    datos de identificación del paciente (cifrados)
+     atenciones/<id>                   cada atención: consulta inicial o seguimiento (cifrada)
+     planes/<id>                       formulación y plan del paciente (cifrados)
+     config/firma                      firma digital del profesional (cifrada)
+   Los identificadores nunca llevan datos del paciente. */
 const Almacen = (() => {
   const ITER = 310000, PRUEBA = "registro-jb-ok";
+  const FB_VER = "11.6.1";
+  const FB_CFG = {
+    apiKey: "AIzaSyBBkaSIzIQOqri578Wh5Evpzw6NvTL-qu4",
+    authDomain: "consulta-jb.firebaseapp.com",
+    projectId: "consulta-jb",
+    storageBucket: "consulta-jb.firebasestorage.app",
+    messagingSenderId: "456756905823",
+    appId: "1:456756905823:web:7820874ea2863b4a54d8ea"
+  };
   const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
   const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  let carpeta = null, clave = null;
 
-  // ---------- Carpeta recordada (IndexedDB) ----------
+  let modo = "nube"; // "nube" | "local"
+  try { if (localStorage.getItem("registro-jb-modo") === "local") modo = "local"; } catch {}
+  const guardarModo = m => { modo = m; try { localStorage.setItem("registro-jb-modo", m); } catch {} };
+
+  let carpeta = null, clave = null, claveMeta = null;
+  let fb = null, fbProm = null, usuario = null;
+
+  // ---------- Carpeta recordada (IndexedDB, modo local) ----------
   function bd() {
     return new Promise((ok, mal) => {
       const r = indexedDB.open("registro-jb", 1);
@@ -10832,36 +10846,139 @@ const Almacen = (() => {
       r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error);
     });
   }
-  const soportado = () => typeof window.showDirectoryPicker === "function";
+  const soportaLocal = () => typeof window.showDirectoryPicker === "function";
+  const soportado = () => true;
   async function recordada() { try { return await cfg("carpeta"); } catch { return null; } }
   async function elegirCarpeta() {
     const h = await window.showDirectoryPicker({ id: "registro-jb", mode: "readwrite" });
     await cfg("carpeta", h);
-    carpeta = h; clave = null;
+    carpeta = h; clave = null; claveMeta = null;
+    guardarModo("local");
     return h;
   }
-  // Pide permiso de lectura y escritura (necesita un clic del usuario si no está concedido).
   async function permiso(h, pedir) {
     const o = { mode: "readwrite" };
     if ((await h.queryPermission(o)) === "granted") return true;
     return pedir ? (await h.requestPermission(o)) === "granted" : false;
   }
 
-  // ---------- Archivos ----------
-  async function leerTexto(dir, nombre) {
+  // ---------- Firebase (carga dinámica del SDK oficial de Google) ----------
+  async function iniciarFirebase() {
+    if (fb) return fb;
+    if (!fbProm) {
+      fbProm = (async () => {
+        const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+        const [appMod, authMod, fsMod] = await Promise.all([
+          import(base + "firebase-app.js"),
+          import(base + "firebase-auth.js"),
+          import(base + "firebase-firestore.js")
+        ]);
+        const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(FB_CFG);
+        const auth = authMod.getAuth(app);
+        let db;
+        try {
+          db = fsMod.initializeFirestore(app, { localCache: fsMod.persistentLocalCache() });
+        } catch {
+          db = fsMod.getFirestore(app);
+        }
+        await auth.authStateReady();
+        usuario = auth.currentUser;
+        fb = { auth, db, authMod, fsMod };
+        return fb;
+      })().catch(e => { fbProm = null; throw e; });
+    }
+    return fbProm;
+  }
+  async function entrarGoogle() {
+    const { auth, authMod } = await iniciarFirebase();
+    const prov = new authMod.GoogleAuthProvider();
+    prov.setCustomParameters({ prompt: "select_account" });
+    const res = await authMod.signInWithPopup(auth, prov);
+    usuario = res.user;
+    return usuario;
+  }
+  async function salirGoogle() {
+    if (!fb) return;
+    await fb.authMod.signOut(fb.auth);
+    usuario = null; clave = null; claveMeta = null;
+  }
+
+  // ---------- Almacenamiento crudo (unificado local / nube) ----------
+  async function leerTextoLocal(dir, nombre) {
     try { return await (await (await dir.getFileHandle(nombre)).getFile()).text(); }
     catch (e) { if (e.name === "NotFoundError") return null; throw e; }
   }
-  async function escribirTexto(dir, nombre, texto) {
+  async function escribirTextoLocal(dir, nombre, texto) {
     const w = await (await dir.getFileHandle(nombre, { create: true })).createWritable();
     await w.write(texto); await w.close();
   }
-  const sub = nombre => carpeta.getDirectoryHandle(nombre, { create: true });
+  const subLocal = nombre => carpeta.getDirectoryHandle(nombre, { create: true });
 
-  // ---------- Cifrado ----------
-  async function derivar(pass, sal) {
+  async function leerClaveRaw() {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      const snap = await fsMod.getDoc(fsMod.doc(db, "usuarios", usuario.uid, "meta", "clave"));
+      return snap.exists() ? snap.data() : null;
+    }
+    const t = await leerTextoLocal(carpeta, "clave.json");
+    return t ? JSON.parse(t) : null;
+  }
+  async function escribirClaveRaw(obj) {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      await fsMod.setDoc(fsMod.doc(db, "usuarios", usuario.uid, "meta", "clave"), obj);
+      return;
+    }
+    await escribirTextoLocal(carpeta, "clave.json", JSON.stringify(obj, null, 1));
+  }
+  async function guardarRaw(tipo, id, textoCifrado) {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      await fsMod.setDoc(fsMod.doc(db, "usuarios", usuario.uid, tipo, id), {
+        cifrado: textoCifrado,
+        actualizado: new Date().toISOString()
+      });
+      return;
+    }
+    await escribirTextoLocal(await subLocal(tipo), id + ".jbr", textoCifrado);
+  }
+  async function leerRaw(tipo, id) {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      const snap = await fsMod.getDoc(fsMod.doc(db, "usuarios", usuario.uid, tipo, id));
+      return snap.exists() ? snap.data().cifrado : null;
+    }
+    return leerTextoLocal(await subLocal(tipo), id + ".jbr");
+  }
+  async function listarRaw(tipo) {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      const qs = await fsMod.getDocs(fsMod.collection(db, "usuarios", usuario.uid, tipo));
+      const out = [];
+      qs.forEach(d => { const data = d.data(); if (data && data.cifrado) out.push({ id: d.id, raw: data.cifrado }); });
+      return out;
+    }
+    const dir = await subLocal(tipo), out = [];
+    for await (const [nombre, h] of dir.entries()) {
+      if (h.kind !== "file" || !nombre.endsWith(".jbr")) continue;
+      out.push({ id: nombre.replace(/\.jbr$/, ""), raw: await (await h.getFile()).text() });
+    }
+    return out;
+  }
+  async function borrarRaw(tipo, id) {
+    if (modo === "nube") {
+      const { db, fsMod } = await iniciarFirebase();
+      await fsMod.deleteDoc(fsMod.doc(db, "usuarios", usuario.uid, tipo, id));
+      return;
+    }
+    try { await (await subLocal(tipo)).removeEntry(id + ".jbr"); }
+    catch (e) { if (e.name !== "NotFoundError") throw e; }
+  }
+
+  // ---------- Cifrado (AES-GCM 256 bits, en el navegador) ----------
+  async function derivar(pass, sal, iter = ITER) {
     const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
-    return crypto.subtle.deriveKey({ name: "PBKDF2", salt: sal, iterations: ITER, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", salt: sal, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
   async function cifrar(obj, k = clave) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -10873,53 +10990,90 @@ const Almacen = (() => {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(iv) }, k, deB64(ct));
     return JSON.parse(new TextDecoder().decode(pt));
   }
-  async function tieneClave() { return !!(await leerTexto(carpeta, "clave.json")); }
+  async function tieneClave() { return !!(await leerClaveRaw()); }
   async function crearClave(pass) {
-    if (await tieneClave()) throw new Error("Esta carpeta ya tiene contraseña.");
+    if (await tieneClave()) throw new Error("Este registro ya tiene contraseña.");
     const sal = crypto.getRandomValues(new Uint8Array(16)), k = await derivar(pass, sal);
-    await escribirTexto(carpeta, "clave.json", JSON.stringify({ v: 1, iter: ITER, sal: b64(sal), prueba: JSON.parse(await cifrar(PRUEBA, k)) }, null, 1));
-    clave = k;
+    const meta = { v: 1, iter: ITER, sal: b64(sal), prueba: JSON.parse(await cifrar(PRUEBA, k)) };
+    await escribirClaveRaw(meta);
+    clave = k; claveMeta = meta;
   }
   async function abrir(pass) {
-    const c = JSON.parse(await leerTexto(carpeta, "clave.json"));
-    const k = await derivar(pass, deB64(c.sal));
+    const c = await leerClaveRaw();
+    if (!c) throw new Error("No se encontró la clave del registro.");
+    const k = await derivar(pass, deB64(c.sal), c.iter || ITER);
     try { if ((await descifrar(JSON.stringify(c.prueba), k)) !== PRUEBA) throw 0; }
     catch { throw new Error("Contraseña incorrecta."); }
-    clave = k;
+    clave = k; claveMeta = c;
   }
 
   // ---------- Registros ----------
   const nuevoId = p => p + "-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
-  async function guardar(tipo, obj) { await escribirTexto(await sub(tipo), obj.id + ".jbr", await cifrar(obj)); }
+  async function guardar(tipo, obj) { await guardarRaw(tipo, obj.id, await cifrar(obj)); }
   async function listar(tipo) {
-    const dir = await sub(tipo), out = [];
-    for await (const [nombre, h] of dir.entries()) {
-      if (h.kind !== "file" || !nombre.endsWith(".jbr")) continue;
-      try { out.push(await descifrar(await (await h.getFile()).text())); }
-      catch { out.push({ id: nombre.replace(/\.jbr$/, ""), ilegible: true }); }
+    const crudos = await listarRaw(tipo), out = [];
+    for (const { id, raw } of crudos) {
+      try { out.push(await descifrar(raw)); }
+      catch { out.push({ id, ilegible: true }); }
     }
     return out;
   }
-  async function borrar(tipo, id) {
-    try { await (await sub(tipo)).removeEntry(id + ".jbr"); }
-    catch (e) { if (e.name !== "NotFoundError") throw e; }
+  async function borrar(tipo, id) { await borrarRaw(tipo, id); }
+  async function leer(tipo, id) { const t = await leerRaw(tipo, id); return t ? descifrar(t) : null; }
+
+  // ---------- Respaldo cifrado (exportar / importar / migrar) ----------
+  async function exportarRespaldo(colecciones = ["pacientes", "atenciones", "planes", "config"]) {
+    const c = claveMeta || await leerClaveRaw();
+    const datos = {};
+    for (const col of colecciones) datos[col] = await listarRaw(col);
+    return { v: 1, exportado: new Date().toISOString(), origen: nombreCarpeta(), clave: c, datos };
   }
-  async function leer(tipo, id) { const t = await leerTexto(await sub(tipo), id + ".jbr"); return t ? descifrar(t) : null; }
+  async function importarRespaldo(respaldo, pedirPass) {
+    if (!respaldo || !respaldo.datos || !respaldo.clave) throw new Error("Archivo de respaldo no válido.");
+    const c = respaldo.clave;
+    let mismaClave = false, claveRespaldo = null;
+    try {
+      if ((await descifrar(JSON.stringify(c.prueba), clave)) === PRUEBA) mismaClave = true;
+    } catch {}
+    if (!mismaClave) {
+      const pass = pedirPass ? await pedirPass() : null;
+      if (!pass) throw new Error("Importación cancelada.");
+      const k = await derivar(pass, deB64(c.sal), c.iter || ITER);
+      try { if ((await descifrar(JSON.stringify(c.prueba), k)) !== PRUEBA) throw 0; }
+      catch { throw new Error("La contraseña del archivo de respaldo es incorrecta."); }
+      claveRespaldo = k;
+    }
+    let importados = 0, errores = 0;
+    for (const [col, lista] of Object.entries(respaldo.datos)) {
+      if (!Array.isArray(lista)) continue;
+      for (const item of lista) {
+        if (!item || !item.id || !item.raw) continue;
+        try {
+          const rawFinal = mismaClave ? item.raw : await cifrar(await descifrar(item.raw, claveRespaldo));
+          await guardarRaw(col, item.id, rawFinal);
+          importados++;
+        } catch { errores++; }
+      }
+    }
+    return { importados, errores };
+  }
 
   // ---------- Desbloqueo (diálogo propio) ----------
-  // Muestra lo que haga falta (elegir carpeta, dar permiso, crear o escribir la contraseña) y
-  // resuelve cuando el almacén queda listo. Rechaza si el usuario cancela.
   function estilos() {
     if (document.getElementById("alm-estilos")) return;
     const s = document.createElement("style"); s.id = "alm-estilos";
-    s.textContent = `#alm-dlg{border:0;border-radius:14px;padding:22px;max-width:440px;width:calc(100% - 32px);box-shadow:0 12px 40px rgba(0,0,0,.25);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#16232b}
+    s.textContent = `#alm-dlg{border:0;border-radius:14px;padding:22px;max-width:450px;width:calc(100% - 32px);box-shadow:0 12px 40px rgba(0,0,0,.25);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#16232b}
 #alm-dlg::backdrop{background:rgba(22,35,43,.45)}
 #alm-dlg h2{font-size:1.15rem;margin:0 0 6px;color:#134349}
 #alm-dlg p{margin:6px 0;color:#4b5c63;font-size:.92rem}
-#alm-dlg input{font:inherit;width:100%;border:1px solid #dde5e5;border-radius:8px;padding:8px;margin:6px 0}
+#alm-dlg input{font:inherit;width:100%;border:1px solid #dde5e5;border-radius:8px;padding:8px;margin:6px 0;box-sizing:border-box}
+#alm-dlg .alm-tabs{display:flex;gap:6px;margin:10px 0 12px;background:#eef2f2;padding:4px;border-radius:10px}
+#alm-dlg .alm-tabs button{flex:1;padding:7px 10px;border-radius:7px;background:transparent;color:#4b5c63;font-weight:500}
+#alm-dlg .alm-tabs button.act{background:#fff;color:#134349;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 #alm-dlg .alm-bot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
 #alm-dlg button{font:inherit;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;background:#eef2f2;color:#16232b}
 #alm-dlg button.prim{background:#1f6f78;color:#fff;font-weight:600}
+#alm-dlg button:disabled{opacity:.6;cursor:wait}
 #alm-dlg .alm-err{color:#a3342b;font-size:.88rem;min-height:1.2em}
 #alm-dlg .alm-aviso{background:#fbf1e4;color:#7a4a17;border-radius:8px;padding:8px 10px;font-size:.86rem}`;
     document.head.appendChild(s);
@@ -10935,59 +11089,128 @@ const Almacen = (() => {
     if (!d.open) d.showModal();
     return sel => d.querySelector(sel);
   }
-  async function listo() { return !!(carpeta && clave && (await permiso(carpeta, false))); }
+  function tabsHtml() {
+    return `<div class="alm-tabs">
+      <button type="button" data-tab="nube" class="${modo === "nube" ? "act" : ""}">Nube (Firebase)</button>
+      <button type="button" data-tab="local" class="${modo === "local" ? "act" : ""}">Carpeta local</button>
+    </div>`;
+  }
+  function msgError(e) {
+    const c = (e && e.code) || "";
+    if (c === "permission-denied") return "Esta cuenta de Google no está autorizada para este registro.";
+    if (c === "auth/popup-closed-by-user") return "Se cerró la ventana de inicio de sesión.";
+    if (c === "auth/popup-blocked") return "El navegador bloqueó la ventana emergente. Permítala e intente de nuevo.";
+    if (c === "auth/unauthorized-domain") return "Este dominio no está autorizado en Firebase.";
+    if (c === "unavailable" || /network|fetch/i.test((e && e.message) || "")) return "Sin conexión con la nube. Verifique su internet o use Carpeta local.";
+    return (e && e.message) || "Error inesperado.";
+  }
+
+  async function listo() {
+    if (!clave) return false;
+    if (modo === "nube") return !!(fb && usuario);
+    return !!(carpeta && (await permiso(carpeta, false)));
+  }
+
   function desbloquear() {
     return new Promise(async (ok, mal) => {
       if (await listo()) return ok();
       const d = dialogo();
       const cancelar = () => { d.close(); mal(new Error("cancelado")); };
       d.oncancel = e => { e.preventDefault(); cancelar(); };
-      if (!soportado()) {
-        const q = pantalla(d, `<h2>Registro no disponible</h2><p>Este navegador no permite guardar en una carpeta del equipo. Abra la página en Chrome o Edge.</p><div class="alm-bot"><button type="button" data-c>Cerrar</button></div>`);
-        q("[data-c]").onclick = cancelar; return;
-      }
+
+      const enlazarTabs = () => {
+        d.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+          const nuevo = b.getAttribute("data-tab");
+          if (nuevo === modo) return;
+          guardarModo(nuevo);
+          clave = null; claveMeta = null;
+          nuevo === "nube" ? pasoNube() : pasoCarpeta();
+        });
+      };
+
+      const pasoNube = async () => {
+        const q = pantalla(d, `<h2>Registro en la nube</h2>${tabsHtml()}<p>Conectando con Firebase…</p><p class="alm-err"></p><div class="alm-bot"><button type="button" data-c>Cancelar</button></div>`);
+        q("[data-c]").onclick = cancelar; enlazarTabs();
+        try { await iniciarFirebase(); }
+        catch (e) { q("p").textContent = "No se pudo conectar con la nube."; q(".alm-err").textContent = msgError(e); return; }
+        if (usuario) return pasoClave();
+        const q2 = pantalla(d, `<h2>Registro en la nube</h2>${tabsHtml()}<p>Inicie sesión con su cuenta de Google para acceder a sus historias clínicas cifradas desde cualquier dispositivo.</p>
+          <p class="alm-err"></p><div class="alm-bot"><button type="button" data-c>Cancelar</button><button type="button" class="prim" data-google>Iniciar sesión con Google</button></div>`);
+        q2("[data-c]").onclick = cancelar; enlazarTabs();
+        q2("[data-google]").onclick = async () => {
+          const btn = q2("[data-google]"), err = q2(".alm-err");
+          btn.disabled = true; err.textContent = "";
+          try { await entrarGoogle(); pasoClave(); }
+          catch (e) { err.textContent = msgError(e); btn.disabled = false; }
+        };
+      };
+
       const pasoCarpeta = async () => {
+        if (!soportaLocal()) {
+          const q = pantalla(d, `<h2>Carpeta local no disponible</h2>${tabsHtml()}<p>Este navegador no permite guardar en una carpeta del equipo (solo Chrome o Edge de escritorio). Puede usar la pestaña <strong>Nube (Firebase)</strong> desde cualquier dispositivo.</p><div class="alm-bot"><button type="button" data-c>Cerrar</button></div>`);
+          q("[data-c]").onclick = cancelar; enlazarTabs(); return;
+        }
         const h = carpeta || await recordada();
-        const q = pantalla(d, `<h2>Carpeta de registros</h2>${h ? `<p>Carpeta recordada: <strong>${h.name}</strong>. Dé permiso para usarla en esta sesión.</p>` : `<p>Elija la carpeta del equipo donde se guardarán los registros (por ejemplo, una carpeta «registros» que no se sincronice con servicios públicos).</p>`}
+        const q = pantalla(d, `<h2>Carpeta de registros</h2>${tabsHtml()}${h ? `<p>Carpeta recordada: <strong>${h.name}</strong>. Dé permiso para usarla en esta sesión.</p>` : `<p>Elija la carpeta del equipo donde se guardarán los registros cifrados.</p>`}
           <p class="alm-err"></p><div class="alm-bot"><button type="button" data-c>Cancelar</button>${h ? `<button type="button" data-otra>Elegir otra</button><button type="button" class="prim" data-usar>Usar esta carpeta</button>` : `<button type="button" class="prim" data-otra>Elegir carpeta</button>`}</div>`);
-        q("[data-c]").onclick = cancelar;
+        q("[data-c]").onclick = cancelar; enlazarTabs();
         const err = q(".alm-err");
         q("[data-otra]").onclick = async () => { try { await elegirCarpeta(); pasoClave(); } catch (e) { if (e.name !== "AbortError") err.textContent = e.message; } };
         if (h) q("[data-usar]").onclick = async () => { try { if (await permiso(h, true)) { carpeta = h; pasoClave(); } else err.textContent = "Sin permiso no se puede usar la carpeta."; } catch (e) { err.textContent = e.message; } };
       };
+
       const pasoClave = async () => {
-        if (!(await permiso(carpeta, false))) return pasoCarpeta();
+        if (modo === "local" && !(await permiso(carpeta, false))) return pasoCarpeta();
+        if (modo === "nube" && !usuario) return pasoNube();
         if (clave) { d.close(); return ok(); }
-        const nueva = !(await tieneClave());
+        let nueva;
+        try { nueva = !(await tieneClave()); }
+        catch (e) {
+          const q = pantalla(d, `<h2>Acceso denegado</h2>${tabsHtml()}<p class="alm-err">${msgError(e)}</p><div class="alm-bot"><button type="button" data-c>Cancelar</button>${modo === "nube" ? `<button type="button" class="prim" data-salir>Cambiar cuenta</button>` : ""}</div>`);
+          q("[data-c]").onclick = cancelar; enlazarTabs();
+          if (q("[data-salir]")) q("[data-salir]").onclick = async () => { await salirGoogle(); pasoNube(); };
+          return;
+        }
+        const destino = modo === "nube" ? `Nube (${usuario.email || "Google"})` : carpeta.name;
         pantalla(d, nueva
-          ? `<h2>Cree una contraseña</h2><p>Los registros de <strong>${carpeta.name}</strong> quedarán cifrados con ella.</p><p class="alm-aviso">No se guarda en ningún lado: si la olvida, los registros no se pueden abrir. Guárdela en un lugar seguro.</p>
+          ? `<h2>Cree una contraseña</h2>${tabsHtml()}<p>Los registros en <strong>${destino}</strong> quedarán cifrados con ella.</p><p class="alm-aviso">No se guarda en ningún lado: si la olvida, los registros no se pueden abrir. Guárdela en un lugar seguro.</p>
              <input type="password" data-p1 placeholder="Contraseña (mínimo 8 caracteres)" autocomplete="new-password"><input type="password" data-p2 placeholder="Repítala" autocomplete="new-password">`
-          : `<h2>Contraseña del registro</h2><p>Carpeta: <strong>${carpeta.name}</strong></p><input type="password" data-p1 placeholder="Contraseña" autocomplete="current-password">`);
+          : `<h2>Contraseña del registro</h2>${tabsHtml()}<p>Origen: <strong>${destino}</strong></p><input type="password" data-p1 placeholder="Contraseña" autocomplete="current-password">`);
         const sel = s => d.querySelector(s);
-        d.insertAdjacentHTML("beforeend", `<p class="alm-err"></p><div class="alm-bot"><button type="button" data-c>Cancelar</button><button type="button" data-otra>Otra carpeta</button><button type="button" class="prim" data-ok>${nueva ? "Crear" : "Abrir"}</button></div>`);
+        const btnSec = modo === "nube" ? `<button type="button" data-salir>Cambiar cuenta</button>` : `<button type="button" data-otra>Otra carpeta</button>`;
+        d.insertAdjacentHTML("beforeend", `<p class="alm-err"></p><div class="alm-bot"><button type="button" data-c>Cancelar</button>${btnSec}<button type="button" class="prim" data-ok>${nueva ? "Crear" : "Abrir"}</button></div>`);
+        enlazarTabs();
         const err = sel(".alm-err");
         sel("[data-c]").onclick = cancelar;
-        sel("[data-otra]").onclick = async () => { try { await elegirCarpeta(); pasoClave(); } catch (e) { if (e.name !== "AbortError") err.textContent = e.message; } };
+        if (sel("[data-otra]")) sel("[data-otra]").onclick = async () => { try { await elegirCarpeta(); pasoClave(); } catch (e) { if (e.name !== "AbortError") err.textContent = e.message; } };
+        if (sel("[data-salir]")) sel("[data-salir]").onclick = async () => { await salirGoogle(); pasoNube(); };
         const enviar = async () => {
           const p1 = sel("[data-p1]").value, p2 = nueva ? sel("[data-p2]").value : p1;
           if (nueva && p1.length < 8) { err.textContent = "Use al menos 8 caracteres."; return; }
           if (p1 !== p2) { err.textContent = "Las contraseñas no coinciden."; return; }
           sel("[data-ok]").disabled = true; err.textContent = "Verificando…";
           try { nueva ? await crearClave(p1) : await abrir(p1); d.close(); ok(); }
-          catch (e) { err.textContent = e.message; sel("[data-ok]").disabled = false; }
+          catch (e) { err.textContent = msgError(e); sel("[data-ok]").disabled = false; }
         };
         sel("[data-ok]").onclick = enviar;
         d.querySelectorAll("input").forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") enviar(); }));
         sel("[data-p1]").focus();
       };
-      (carpeta && (await permiso(carpeta, false))) ? pasoClave() : pasoCarpeta();
+
+      if (modo === "nube") pasoNube();
+      else (carpeta && (await permiso(carpeta, false))) ? pasoClave() : pasoCarpeta();
     });
   }
-  function cerrar() { clave = null; }
-  const nombreCarpeta = () => carpeta ? carpeta.name : "";
 
-  return { soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, nuevoId, guardar, listar, leer, borrar,
-    _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { carpeta = c; clave = k; } } };
+  function cerrar() { clave = null; claveMeta = null; }
+  const nombreCarpeta = () => modo === "nube" ? `Nube (${(usuario && usuario.email) || "Firebase"})` : (carpeta ? carpeta.name : "");
+  const modoActual = () => modo;
+
+  return {
+    soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, modoActual,
+    nuevoId, guardar, listar, leer, borrar, exportarRespaldo, importarRespaldo,
+    _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { modo = "local"; carpeta = c; clave = k; } }
+  };
 })();
 
 
