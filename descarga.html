@@ -225,7 +225,9 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
         </div>
       </div>
       <div class="fila">
-        <button type="button" class="prim" id="imprimir">Descargar / Imprimir PDF</button>
+        <button type="button" class="prim" id="compartir" hidden>Compartir PDF</button>
+        <button type="button" class="prim" id="descargar">Descargar PDF</button>
+        <button type="button" class="sec" id="imprimir">Imprimir</button>
         <button type="button" class="sec" id="salir">Cerrar</button>
       </div>
     </header>
@@ -271,7 +273,87 @@ function edadDe(f, en) {
 }
 const tipoEt = a => a.tipo === "seguimiento" ? `Seguimiento · sesión ${a.sesion}` : "Consulta inicial";
 
-let fb = null, datosActuales = null;
+let fb = null, datosActuales = null, pdfArchivo = null, pdfPromesa = null, html2pdfProm = null;
+const esMovil = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+function cargarHtml2Pdf() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  if (!html2pdfProm) {
+    html2pdfProm = new Promise((ok, mal) => {
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js";
+      s.onload = () => window.html2pdf ? ok(window.html2pdf) : mal(new Error("No se cargó el generador de PDF."));
+      s.onerror = () => { html2pdfProm = null; mal(new Error("No se pudo cargar el generador de PDF. Verifique su conexión.")); };
+      document.head.appendChild(s);
+    });
+  }
+  return html2pdfProm;
+}
+function nombrePdf(d) {
+  return (`Historia clinica - ${(d && d.paciente && d.paciente.nombre) || "Paciente"}.pdf`).replace(/[\\/:*?"<>|]/g, "-");
+}
+async function construirPdfArchivo(d) {
+  const h2p = await cargarHtml2Pdf();
+  const tema = d.tema || "adultos";
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "position:fixed;left:-10000px;top:0;width:740px;background:#fff;padding:0;z-index:-1";
+  const cont = document.createElement("div");
+  cont.className = "hoja t-" + tema;
+  cont.innerHTML = d.atenciones.map((a, i) => hojaAtencion(a, d, i > 0)).join("");
+  wrap.appendChild(cont);
+  document.body.appendChild(wrap);
+  const imgs = [...cont.querySelectorAll("img")].filter(i => !i.complete);
+  if (imgs.length) await Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; })));
+  try {
+    const worker = h2p().set({
+      margin: [12, 12, 16, 12],
+      filename: nombrePdf(d),
+      image: { type: "jpeg", quality: 0.96 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false },
+      jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".firma", ".inst-t", ".cierre-atencion", "tr"] }
+    }).from(cont).toPdf();
+    const pdf = await worker.get("pdf");
+    const total = pdf.internal.getNumberOfPages();
+    const w = pdf.internal.pageSize.getWidth(), h = pdf.internal.pageSize.getHeight();
+    for (let i = 1; i <= total; i++) {
+      pdf.setPage(i);
+      pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
+      pdf.line(12, h - 12, w - 12, h - 12);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(125, 140, 145);
+      pdf.text("Historia clínica psicológica · Documento confidencial · Juan Boya Guerra, T.P. 186609", 12, h - 8.5);
+      pdf.text(`${i} / ${total}`, w - 12, h - 8.5, { align: "right" });
+    }
+    const blob = pdf.output("blob");
+    return new File([blob], nombrePdf(d), { type: "application/pdf" });
+  } finally {
+    wrap.remove();
+  }
+}
+function prepararPdfEnFondo(d) {
+  pdfArchivo = null;
+  pdfPromesa = construirPdfArchivo(d).then(f => { pdfArchivo = f; return f; }).catch(() => null);
+}
+function bajarArchivo(file) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url; a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function configurarBotonesPdf() {
+  const movil = esMovil();
+  const puedeCompartir = typeof navigator.share === "function";
+  if (movil && puedeCompartir) {
+    $("#compartir").hidden = false;
+    $("#compartir").className = "prim";
+    $("#descargar").className = "sec";
+    $("#imprimir").hidden = true;
+  } else {
+    $("#compartir").hidden = true;
+    $("#descargar").className = "prim";
+    $("#imprimir").hidden = false;
+  }
+}
 async function iniciarFb() {
   if (fb) return fb;
   const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
@@ -398,10 +480,66 @@ $("#frm").addEventListener("submit", async e => {
     $("#raiz").classList.add("con-resultado");
     $("#acceso").hidden = true;
     $("#resultado").hidden = false;
+    configurarBotonesPdf();
+    prepararPdfEnFondo(datos);
   } catch {
     err.textContent = "No se encontró una historia disponible con esos datos o el enlace ya venció. Si necesitas una copia nueva, solicítala a tu psicólogo.";
   } finally {
     btn.disabled = false; btn.textContent = "Consultar historia clínica";
+  }
+});
+
+$("#compartir").addEventListener("click", async () => {
+  if (!datosActuales) return;
+  const btn = $("#compartir");
+  // Si ya está pre-generado en memoria, compartir de inmediato para conservar el gesto de usuario en iOS/Android.
+  if (pdfArchivo) {
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [pdfArchivo] })) {
+        await navigator.share({ files: [pdfArchivo], title: `Historia clínica · ${datosActuales.paciente.nombre}`, text: "Historia clínica psicológica en PDF." });
+        return;
+      }
+      bajarArchivo(pdfArchivo); return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  btn.disabled = true; btn.textContent = "Preparando PDF…";
+  try {
+    const file = (pdfPromesa ? await pdfPromesa : null) || await construirPdfArchivo(datosActuales);
+    pdfArchivo = file;
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: `Historia clínica · ${datosActuales.paciente.nombre}`, text: "Historia clínica psicológica en PDF." });
+        btn.textContent = "Compartir PDF"; btn.disabled = false; return;
+      } catch (err) {
+        if (err && err.name === "AbortError") { btn.textContent = "Compartir PDF"; btn.disabled = false; return; }
+        // En iOS Safari el gesto puede expirar tras esperar: ofrecer toque inmediato ahora que pdfArchivo ya está listo.
+        btn.textContent = "Toca de nuevo para compartir"; btn.disabled = false; return;
+      }
+    }
+    bajarArchivo(file);
+  } catch (err) {
+    alert("No se pudo generar el PDF: " + ((err && err.message) || "intente de nuevo."));
+  } finally {
+    if (btn.textContent === "Preparando PDF…") btn.textContent = "Compartir PDF";
+    btn.disabled = false;
+  }
+});
+
+$("#descargar").addEventListener("click", async () => {
+  if (!datosActuales) return;
+  const btn = $("#descargar");
+  if (pdfArchivo) { bajarArchivo(pdfArchivo); return; }
+  btn.disabled = true; btn.textContent = "Generando PDF…";
+  try {
+    const file = (pdfPromesa ? await pdfPromesa : null) || await construirPdfArchivo(datosActuales);
+    pdfArchivo = file;
+    bajarArchivo(file);
+  } catch (err) {
+    alert("No se pudo generar el PDF: " + ((err && err.message) || "intente de nuevo."));
+  } finally {
+    btn.disabled = false; btn.textContent = "Descargar PDF";
   }
 });
 
@@ -416,12 +554,12 @@ $("#imprimir").addEventListener("click", () => {
   document.body.dataset.hoja = "1";
   const fin = () => { delete document.body.dataset.hoja; document.title = t; window.removeEventListener("afterprint", fin); };
   window.addEventListener("afterprint", fin);
-  const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
-  Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+  // Llamada síncrona directa para no perder el gesto del usuario.
+  window.print();
 });
 
 $("#salir").addEventListener("click", () => {
-  datosActuales = null;
+  datosActuales = null; pdfArchivo = null; pdfPromesa = null;
   $("#vista").innerHTML = ""; $("#hoja").innerHTML = "";
   $("#cod").value = ""; $("#err").textContent = "";
   $("#raiz").classList.remove("con-resultado");
