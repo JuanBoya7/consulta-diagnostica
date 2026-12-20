@@ -325,6 +325,28 @@ body.en-sesion .marco{display:none}
 #s-ia .ia-reloj{align-self:center;font-variant-numeric:tabular-nums;font-weight:600;color:var(--rojo)}
 #ia-grabar.grabando{background:var(--rojo)}
 #s-ia .ia-modelo{width:auto;padding:7px 8px}
+#ia-espera{margin-top:14px;border:1px solid #c9dadb;border-radius:12px;background:#faf8f4;overflow:hidden}
+.ia-vivo-cab{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:11px 14px;background:#e4f0f1;border-bottom:1px solid #c9dadb;color:#134349;font-size:.9rem;font-weight:600}
+.ia-vivo-cab.listo{background:#e3f3ea;color:#175436;border-bottom-color:#bcdcc9}
+.ia-vivo-pulso{display:inline-block;width:9px;height:9px;border-radius:50%;background:#1f6f78;margin-right:7px;animation:iaPulso 1.2s infinite}
+.ia-vivo-cab.listo .ia-vivo-pulso{background:#1e7e4f;animation:none}
+@keyframes iaPulso{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+.ia-vivo-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px}
+@media (max-width:760px){.ia-vivo-grid{grid-template-columns:1fr}}
+.ia-vivo-col{background:#fff;border:1px solid #dde5e5;border-radius:10px;padding:12px 14px}
+.ia-vivo-col h4{margin:0 0 8px;font-size:.92rem;color:#134349;text-transform:uppercase;letter-spacing:.05em}
+.ia-vivo-lista{margin:0;padding-left:16px;font-size:.88rem;color:#16232b}
+.ia-vivo-lista li{margin:0 0 4px}
+.ia-vivo-alerta{background:#fbecea;border-left:3px solid #a3342b;padding:7px 10px;border-radius:6px;font-size:.86rem;color:#7a221c;margin:0 0 8px}
+.ia-vivo-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ia-vivo-chip{font:inherit;font-size:.82rem;text-align:left;padding:6px 10px;border-radius:8px;border:1px solid #d4e0e1;background:#f5f8f8;color:#16232b;cursor:pointer}
+.ia-vivo-chip[aria-pressed="true"]{background:#1f6f78;color:#fff;border-color:#1f6f78}
+.ia-vivo-item{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid #e2e9e9;border-radius:8px;margin-bottom:7px;background:#fcfdfd;font-size:.87rem;cursor:pointer}
+.ia-vivo-item.marcado{background:#eaf4f5;border-color:#1f6f78}
+.ia-vivo-item input{width:auto;margin-top:3px;flex:0 0 auto}
+.ia-vivo-item b{display:block;color:#134349;font-size:.84rem;margin-bottom:2px}
+.ia-vivo-libre{display:flex;gap:6px;margin-top:8px}
+.ia-vivo-libre input{flex:1;padding:7px 9px;font-size:.88rem}
 .aviso-emergente{position:fixed;left:50%;top:18px;transform:translateX(-50%) translateY(-12px);z-index:50;max-width:min(92vw,520px);padding:12px 18px;border-radius:10px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.18);opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;color:#fff}
 .aviso-emergente.ver{opacity:1;transform:translateX(-50%) translateY(0)}
 .aviso-emergente.ok{background:#1f7a52}.aviso-emergente.alerta{background:#a8670a}.aviso-emergente.error{background:#b3261e}
@@ -428,6 +450,7 @@ body.en-sesion .marco{display:none}
       <div id="ia-candidatos"></div>
       <div class="campo"><label for="ia-anon">Texto que se enviará</label><textarea id="ia-anon"></textarea></div>
       <div class="ia-botones"><button type="button" class="sec" id="ia-anonimizar">Volver a anonimizar</button><select id="ia-modelo" class="ia-modelo" hidden title="Modelo y nivel de exigencia"><optgroup label="Sonnet (más rápido)"><option value="sonnet|low">Sonnet · bajo</option><option value="sonnet|medium" selected>Sonnet · medio</option><option value="sonnet|high">Sonnet · alto</option><option value="sonnet|xhigh">Sonnet · muy alto</option><option value="sonnet|max">Sonnet · máximo</option></optgroup><optgroup label="Opus (más profundo, más lento)"><option value="opus|low">Opus · bajo</option><option value="opus|medium">Opus · medio</option><option value="opus|high">Opus · alto</option><option value="opus|xhigh">Opus · muy alto</option><option value="opus|max">Opus · máximo</option></optgroup></select><label id="ia-bib-wrap" hidden style="display:inline-flex;align-items:center;gap:5px;font-size:.86rem;color:var(--ink-soft);cursor:pointer" title="Actívelo solo si el caso requiere consultar libros de su biblioteca (tarda más)"><input type="checkbox" id="ia-bib"> Con biblioteca</label><button type="button" class="prim" id="ia-enviar" hidden>Enviar a Claude</button><button type="button" class="prim" id="ia-guardar">Guardar solicitud</button></div>
+      <div id="ia-espera" hidden></div>
       <div id="ia-propuesta"></div>
     </div>
   </div>
@@ -11600,6 +11623,8 @@ function iaGuardada() {
 document.head.insertAdjacentHTML("beforeend", "<style>.planes-det,#planes-directos{display:none}</style>");
 function reiniciarIA() {
   ia.mapa.clear(); ia.editado = false; ia.sid = ""; ia.resp = null; ia.catalogo = []; ia.planUsado = null; iaRecs = []; iaPlanDoc = null; iaPintarPlanDoc();
+  iaAcuerdosVivo.clear(); iaRecsClaude = [];
+  if ($("#ia-espera")) { $("#ia-espera").innerHTML = ""; $("#ia-espera").hidden = true; }
   if ($("#tareas-seleccionadas")) pintarRecomendaciones();
   if (!ia.rec) { ia.sesion = ""; if ($("#ia-estado")) $("#ia-estado").textContent = ""; }
   if ($("#ia-consent") && !ia.rec) { $("#ia-consent").checked = false; if (typeof iaBotones === "function" && ia.servidor) iaBotones(); }
@@ -11661,13 +11686,13 @@ $("#ia-propuesta").addEventListener("click", e => {
     destino.value = iaPlanTexto(p); destino.dispatchEvent(new Event("input", { bubbles: true }));
     // Si la formulación aún está vacía, se llena con la de la propuesta.
     if (!$("#formulacion-texto").value.trim()) { $("#formulacion-texto").value = iaFormulacionTexto(); }
-    // Las recomendaciones son las de este plan; cada una se incluye con su casilla.
-    iaRecs = (p.recomendaciones || []).map(t => ({ texto: iaReidentificar(t).trim(), incluir: false })).filter(r => r.texto);
+    // Las recomendaciones de este plan se mezclan con lo acordado en vivo (lo acordado en vivo manda).
+    iaRecsClaude = (p.recomendaciones || []).map(t => iaReidentificar(t).trim()).filter(Boolean);
+    iaSincronizarAcuerdosVivo();
     ia.planUsado = { enfoque: p.enfoque, base: p.base || [], referencias: p.referencias || [] };
     iaPlanDoc = iaDocDePlan(p); iaPintarPlanDoc();
-    pintarRecomendaciones();
-    mensaje("Plan copiado a «Plan de intervención»; marque las recomendaciones que va a dar.");
-    $("#s-plan").scrollIntoView({ behavior: "smooth", block: "start" });
+    mensaje("Plan copiado a «Plan de intervención»; tus acuerdos en vivo quedaron marcados en las recomendaciones.");
+    if (!ia.enEspera) $("#s-plan").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 });
 
@@ -11675,6 +11700,150 @@ $("#ia-propuesta").addEventListener("click", e => {
 // En la versión local reemplazan a las tareas de los planes del catálogo: cada recomendación del
 // plan elegido tiene su casilla y su texto editable; «Otras recomendaciones» sigue libre.
 var iaRecs = [];
+const iaAcuerdosVivo = new Map();
+var iaRecsClaude = [];
+
+function iaSincronizarAcuerdosVivo() {
+  const prevIncluir = new Map(iaRecs.map(r => [r.texto, !!r.incluir]));
+  const vistos = new Set();
+  const out = [];
+  for (const [texto] of iaAcuerdosVivo) {
+    const t = texto.trim();
+    if (!t || vistos.has(t)) continue;
+    vistos.add(t);
+    out.push({ texto: t, incluir: true });
+  }
+  for (const t of iaRecsClaude) {
+    if (!t || vistos.has(t)) continue;
+    vistos.add(t);
+    out.push({ texto: t, incluir: prevIncluir.get(t) === true });
+  }
+  iaRecs = out;
+  if (typeof pintarRecomendaciones === "function" && $("#tareas-seleccionadas")) pintarRecomendaciones();
+}
+
+function iaActualizarCabEspera(estado, texto) {
+  const cab = $("#ia-espera")?.querySelector(".ia-vivo-cab");
+  if (!cab) return;
+  cab.classList.toggle("listo", estado === "listo");
+  const msg = cab.querySelector("[data-vivo-msg]");
+  if (msg) msg.textContent = texto;
+  const ir = cab.querySelector("[data-vivo-ir]");
+  if (ir) ir.hidden = estado !== "listo";
+}
+
+function iaPintarEspera() {
+  const box = $("#ia-espera");
+  if (!box) return;
+  // Precargar acuerdos que el clínico ya hubiera marcado en el cierre de sesión.
+  if (typeof cierreApuntes === "function") {
+    for (const a of cierreApuntes().acuerdos) {
+      const t = String(a.texto || "").trim();
+      if (t && !iaAcuerdosVivo.has(t)) iaAcuerdosVivo.set(t, a.plan || "Acordado en vivo");
+    }
+  }
+  const rr = typeof resumenRuta === "function" ? resumenRuta() : [];
+  const alertas = rr.filter(l => /riesgo|suicid|autolesi|muerte|violencia|psic[oó]t|alucin/i.test(l));
+  const claves = rr.filter(l => !alertas.includes(l)).slice(0, 8);
+  const hips = (typeof elegidas !== "undefined" ? elegidas : []).map(id => typeof impNombre === "function" ? impNombre(id) : id);
+  const insts = typeof instAplicados !== "undefined" ? instAplicados : [];
+  const devs = typeof devolucionSugerida === "function" ? devolucionSugerida() : [];
+  const partesDev = typeof devolucionTexto === "function" ? devolucionTexto().split(/\n{2,}/).map(x => x.trim()) : [];
+  const previos = modo === "seguimiento" && typeof segPrevio !== "undefined" && segPrevio ? segPrevio.acordado : [];
+  const sugeridos = typeof acuerdosSugeridos === "function" ? acuerdosSugeridos() : [];
+  const P = pob();
+
+  let col1 = `<h4>Resumen preliminar para devolución</h4>`;
+  if (alertas.length) col1 += `<div class="ia-vivo-alerta"><strong>Atención prioritaria:</strong> ${alertas.map(esc).join(" · ")}</div>`;
+  if ((atencion.motivo || "").trim()) col1 += `<p style="margin:0 0 6px;font-size:.88rem"><strong>${modo === "seguimiento" ? "Foco:" : "Motivo:"}</strong> ${esc(atencion.motivo.trim())}</p>`;
+  if (hips.length) col1 += `<p style="margin:0 0 6px;font-size:.86rem"><strong>En verificación:</strong> ${hips.map(esc).join(" · ")}</p>`;
+  if (claves.length) col1 += `<ul class="ia-vivo-lista">${claves.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`;
+  else if (!hips.length && !(atencion.motivo || "").trim()) col1 += `<p class="meta">Aún no hay puntos marcados en la ruta; puede apoyarse en las frases de devolución y acuerdos.</p>`;
+  if (insts.length) col1 += `<p class="meta" style="margin-top:6px"><strong>Instrumentos:</strong> ${insts.map(x => esc(x.sigla)).join(", ")}</p>`;
+  if (devs.length) {
+    col1 += `<p class="meta" style="margin:10px 0 4px"><strong>Frases guía para devolver en vivo</strong> (clic para marcar las que uses):</p>
+      <div class="ia-vivo-chips">${devs.slice(0, 8).map(x => `<button type="button" class="ia-vivo-chip" data-vivo-dev="${esc(x.t)}" aria-pressed="${partesDev.includes(x.t)}">${esc(x.t)}</button>`).join("")}</div>`;
+  }
+
+  let col2 = `<h4>Recomendaciones acordadas en vivo</h4>
+    <p class="meta" style="margin:0 0 8px">Marca solo lo que acuerdes verbalmente ahora con el paciente. <strong>Solo lo que marques pasará automáticamente a la historia clínica</strong> cuando Claude termine.</p>`;
+  const itemChk = (titulo, texto) => {
+    const marcado = iaAcuerdosVivo.has(texto);
+    return `<label class="ia-vivo-item${marcado ? " marcado" : ""}"><input type="checkbox" data-vivo-rec="${esc(texto)}" data-vivo-tit="${esc(titulo)}"${marcado ? " checked" : ""}><span>${titulo ? `<b>${esc(titulo)}</b>` : ""}${esc(texto)}</span></label>`;
+  };
+  if (previos.length) {
+    col2 += `<p class="meta" style="margin:6px 0 4px"><strong>De la sesión anterior</strong></p>` + previos.map(t => itemChk("Se mantiene", t)).join("");
+  }
+  if (sugeridos.length && typeof TAREAS_INICIALES !== "undefined") {
+    for (const g of sugeridos) {
+      const principales = g.planes.slice(0, 2);
+      const extras = g.planes.slice(2);
+      col2 += `<p class="meta" style="margin:8px 0 4px"><strong>${esc(g.v)}</strong></p>`;
+      col2 += principales.map(p => itemChk(p.t, TAREAS_INICIALES[P][p.id].texto)).join("");
+      if (extras.length) {
+        col2 += `<details style="margin:4px 0 8px"><summary class="meta">Ver más opciones (${extras.length})</summary>${extras.map(p => itemChk(p.t, TAREAS_INICIALES[P][p.id].texto)).join("")}</details>`;
+      }
+    }
+  }
+  // Mostrar acuerdos propios añadidos manualmente.
+  const listados = new Set([...previos, ...sugeridos.flatMap(g => g.planes.map(p => typeof TAREAS_INICIALES !== "undefined" ? TAREAS_INICIALES[P]?.[p.id]?.texto : ""))]);
+  const propios = [...iaAcuerdosVivo.entries()].filter(([t]) => !listados.has(t));
+  if (propios.length) {
+    col2 += `<p class="meta" style="margin:8px 0 4px"><strong>Acuerdos propios</strong></p>` + propios.map(([t, o]) => itemChk(o, t)).join("");
+  }
+  col2 += `<div class="ia-vivo-libre"><input type="text" id="ia-vivo-nuevo" placeholder="Escribir otro acuerdo hablado con el paciente…"><button type="button" class="sec" id="ia-vivo-add">+ Añadir</button></div>`;
+
+  box.innerHTML = `<div class="ia-vivo-cab">
+      <span><span class="ia-vivo-pulso"></span><span data-vivo-msg>Claude está preparando el informe completo en segundo plano… Aprovecha para hacer la devolución y marcar acuerdos.</span></span>
+      <span class="fila"><button type="button" class="prim" data-vivo-ir hidden>Ir a revisar el informe</button><button type="button" class="sec" data-vivo-cerrar>Ocultar</button></span>
+    </div>
+    <div class="ia-vivo-grid">
+      <div class="ia-vivo-col">${col1}</div>
+      <div class="ia-vivo-col">${col2}</div>
+    </div>`;
+  box.hidden = false;
+  iaSincronizarAcuerdosVivo();
+}
+
+$("#ia-espera")?.addEventListener("click", e => {
+  const dev = e.target.closest("[data-vivo-dev]");
+  if (dev) {
+    const t = dev.dataset.vivoDev;
+    if (typeof alternarDevolucion === "function") alternarDevolucion(t);
+    dev.setAttribute("aria-pressed", dev.getAttribute("aria-pressed") === "true" ? "false" : "true");
+    return;
+  }
+  if (e.target.closest("[data-vivo-ir]")) {
+    $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  if (e.target.closest("[data-vivo-cerrar]")) {
+    $("#ia-espera").hidden = true;
+    return;
+  }
+  if (e.target.closest("#ia-vivo-add")) {
+    const inp = $("#ia-vivo-nuevo"), val = (inp?.value || "").trim();
+    if (!val) return;
+    iaAcuerdosVivo.set(val, "Acuerdo en vivo");
+    inp.value = "";
+    const listo = $("#ia-espera").querySelector(".ia-vivo-cab")?.classList.contains("listo");
+    const msgActual = $("#ia-espera").querySelector("[data-vivo-msg]")?.textContent || "";
+    iaPintarEspera();
+    if (listo) iaActualizarCabEspera("listo", msgActual);
+  }
+});
+$("#ia-espera")?.addEventListener("keydown", e => {
+  if (e.target.id === "ia-vivo-nuevo" && e.key === "Enter") { e.preventDefault(); $("#ia-vivo-add")?.click(); }
+});
+$("#ia-espera")?.addEventListener("change", e => {
+  const chk = e.target.closest("[data-vivo-rec]");
+  if (!chk) return;
+  const texto = chk.dataset.vivoRec, tit = chk.dataset.vivoTit || "Acordado en vivo";
+  if (chk.checked) iaAcuerdosVivo.set(texto, tit);
+  else iaAcuerdosVivo.delete(texto);
+  chk.closest(".ia-vivo-item")?.classList.toggle("marcado", chk.checked);
+  iaSincronizarAcuerdosVivo();
+});
 
 // ---------- Documento del plan (solo para el psicólogo) ----------
 // Lo que acompaña al texto del plan en el registro: enfoque, fichas elegidas del catálogo (solo las
@@ -11857,7 +12026,9 @@ $("#ia-subir").addEventListener("click", () => iaConConsentimiento(() => {
 }));
 $("#ia-enviar").addEventListener("click", async () => {
   if (!$("#ia-anon").value.trim()) { mensaje("Primero transcriba, suba un audio o cargue la transcripción."); return; }
-  const b = $("#ia-enviar"); b.disabled = true;
+  const b = $("#ia-enviar"); b.disabled = true; ia.enEspera = true;
+  iaPintarEspera();
+  $("#ia-espera")?.scrollIntoView({ behavior: "smooth", block: "start" });
   try {
     const [modelo, esfuerzo] = $("#ia-modelo").value.split("|");
     const bib = $("#ia-bib") && $("#ia-bib").checked ? { biblioteca: "1" } : {};
@@ -11865,11 +12036,14 @@ $("#ia-enviar").addEventListener("click", async () => {
     const { trabajo, sesion } = await iaApi(`/api/formular?${qs}`, iaSolicitud());
     ia.sesion = sesion;
     const r = await iaSeguir(trabajo);
-    ia.resp = r; iaPintarPropuesta(); iaVolcar();
-    iaEstado("La propuesta quedó en el informe, la formulación, el plan y las recomendaciones: revise y edite antes de guardar.");
-    $("#ia-propuesta").scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) { iaEstado(e.message); }
-  finally { b.disabled = false; }
+    ia.resp = r; iaPintarPropuesta(); iaVolcar(true);
+    iaActualizarCabEspera("listo", "Propuesta de Claude lista ✓ · Tus acuerdos marcados ya quedaron en las recomendaciones de la historia.");
+    iaEstado("Propuesta lista. Revise el informe y las recomendaciones antes de guardar.");
+  } catch (e) {
+    iaEstado(e.message);
+    iaActualizarCabEspera("error", "Error al consultar a Claude: " + e.message);
+  }
+  finally { b.disabled = false; ia.enEspera = false; }
 });
 window.addEventListener("beforeunload", e => { if (ia.rec) { e.preventDefault(); e.returnValue = ""; } });
 
@@ -11899,7 +12073,7 @@ function iaNombreModelo(r) {
 
 // Al llegar la propuesta, cada parte pasa a su campo editable (solo si está vacío), para revisar y
 // corregir todo antes de Guardar. La propuesta queda como referencia (y para elegir la alternativa).
-function iaVolcar() {
+function iaVolcar(sinScroll) {
   const r = ia.resp; if (!r) return;
   const g = $("#granola");
   if (!g.value.trim() && r.informe) { g.value = iaReidentificar(r.informe); g.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -11911,13 +12085,13 @@ function iaVolcar() {
   const pt = $("#plan-texto");
   const boton0 = document.querySelector('[data-ia-plan="0"]');
   if (boton0 && sinEditar(pt, segPrevio && segPrevio.plan)) { pt.value = ""; boton0.click(); }
-  else if (!iaRecs.length && (r.planes || [])[0]) {
-    // El plan se conserva, pero las recomendaciones de la propuesta sí pasan a sus casillas.
-    iaRecs = (r.planes[0].recomendaciones || []).map(t => ({ texto: iaReidentificar(t).trim(), incluir: false })).filter(x => x.texto);
-    pintarRecomendaciones();
+  else if ((r.planes || [])[0]) {
+    // El plan se conserva; las recomendaciones de Claude se añaden desmarcadas debajo de lo acordado en vivo.
+    iaRecsClaude = (r.planes[0].recomendaciones || []).map(t => iaReidentificar(t).trim()).filter(Boolean);
+    iaSincronizarAcuerdosVivo();
   }
   mensaje("La propuesta quedó en los campos: revise y edite antes de guardar.");
-  $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!sinScroll) $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 const CAMPOS_PAC = [
