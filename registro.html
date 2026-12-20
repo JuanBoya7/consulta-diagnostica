@@ -947,10 +947,15 @@ function instTarjetas(lista) {
     ${(x.escalas || []).filter(e => e.v !== "" && e.v != null).slice(0, 6).map(e => `<div class="inst-esc"><div class="n">${esc(e.n)}<b>${esc(String(e.v).replace(".", ","))}${e.r ? " · " + esc(e.r.split(":")[0]) : ""}</b></div>${e.rangos ? barra(e) : "<div></div>"}</div>`).join("")}
     <p class="inst-int">${esc(x.interpretacion)}</p></div>`).join("");
 }
+function fichasDeAtencion(a) {
+  if (Array.isArray(a.fichas)) return a.fichas;
+  const pl = (typeof planes !== "undefined" ? planes : []).find(x => (a.planId && x.id === a.planId) || x.atencionId === a.id);
+  return (pl && Array.isArray(pl.fichas)) ? pl.fichas : [];
+}
 function fichasTareaHtml(a) {
   const fichas = new Map();
   const okUrl = u => /^https:\/\/juanboya7\.github\.io\/seminario-clinico\/fichas(?:-infancia)?\/[a-z0-9-]+\.pdf$/.test(u || "");
-  for (const f of a.fichas || []) {
+  for (const f of fichasDeAtencion(a)) {
     if (f?.t && okUrl(f.url)) fichas.set(f.url, f);
   }
   for (const tarea of a.tareasIniciales || []) {
@@ -1123,7 +1128,7 @@ async function abrirCompartir() {
             atencion: a.atencion, granola: a.granola || "", examen: a.examen || "",
             instrumentos: a.instrumentos || [], impresion: a.impresion || [],
             observaciones: a.observaciones || "", recomendaciones: a.recomendaciones || "",
-            tareasIniciales: a.tareasIniciales || [], fichas: a.fichas || []
+            tareasIniciales: a.tareasIniciales || [], fichas: fichasDeAtencion(a)
           }))
         };
         const res = await Almacen.publicarEntrega(p.documento, payload, 7);
@@ -1230,7 +1235,7 @@ async function abrirCompartir() {
             atencion: a.atencion, granola: a.granola || "", examen: a.examen || "",
             instrumentos: a.instrumentos || [], impresion: a.impresion || [],
             observaciones: a.observaciones || "", recomendaciones: a.recomendaciones || "",
-            tareasIniciales: a.tareasIniciales || [], fichas: a.fichas || []
+            tareasIniciales: a.tareasIniciales || [], fichas: fichasDeAtencion(a)
           }))
         };
         const res = await Almacen.publicarEntrega(p.documento, payload, 7);
