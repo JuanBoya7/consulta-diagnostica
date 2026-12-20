@@ -427,7 +427,7 @@ body.en-sesion .marco{display:none}
       <div class="campo"><label for="ia-ocultar">Otros nombres o lugares a ocultar (uno por línea; opcional «Patricia = hermana»)</label><textarea id="ia-ocultar" rows="3" style="min-height:70px"></textarea></div>
       <div id="ia-candidatos"></div>
       <div class="campo"><label for="ia-anon">Texto que se enviará</label><textarea id="ia-anon"></textarea></div>
-      <div class="ia-botones"><button type="button" class="sec" id="ia-anonimizar">Volver a anonimizar</button><select id="ia-modelo" class="ia-modelo" hidden title="Modelo y nivel de exigencia"><optgroup label="Sonnet (más rápido)"><option value="sonnet|low">Sonnet · bajo</option><option value="sonnet|medium">Sonnet · medio</option><option value="sonnet|high" selected>Sonnet · alto</option><option value="sonnet|xhigh">Sonnet · muy alto</option><option value="sonnet|max">Sonnet · máximo</option></optgroup><optgroup label="Opus (más profundo, más lento)"><option value="opus|low">Opus · bajo</option><option value="opus|medium">Opus · medio</option><option value="opus|high">Opus · alto</option><option value="opus|xhigh">Opus · muy alto</option><option value="opus|max">Opus · máximo</option></optgroup></select><button type="button" class="prim" id="ia-enviar" hidden>Enviar a Claude</button><button type="button" class="prim" id="ia-guardar">Guardar solicitud</button></div>
+      <div class="ia-botones"><button type="button" class="sec" id="ia-anonimizar">Volver a anonimizar</button><select id="ia-modelo" class="ia-modelo" hidden title="Modelo y nivel de exigencia"><optgroup label="Sonnet (más rápido)"><option value="sonnet|low">Sonnet · bajo</option><option value="sonnet|medium" selected>Sonnet · medio</option><option value="sonnet|high">Sonnet · alto</option><option value="sonnet|xhigh">Sonnet · muy alto</option><option value="sonnet|max">Sonnet · máximo</option></optgroup><optgroup label="Opus (más profundo, más lento)"><option value="opus|low">Opus · bajo</option><option value="opus|medium">Opus · medio</option><option value="opus|high">Opus · alto</option><option value="opus|xhigh">Opus · muy alto</option><option value="opus|max">Opus · máximo</option></optgroup></select><label id="ia-bib-wrap" hidden style="display:inline-flex;align-items:center;gap:5px;font-size:.86rem;color:var(--ink-soft);cursor:pointer" title="Actívelo solo si el caso requiere consultar libros de su biblioteca (tarda más)"><input type="checkbox" id="ia-bib"> Con biblioteca</label><button type="button" class="prim" id="ia-enviar" hidden>Enviar a Claude</button><button type="button" class="prim" id="ia-guardar">Guardar solicitud</button></div>
       <div id="ia-propuesta"></div>
     </div>
   </div>
@@ -11860,7 +11860,8 @@ $("#ia-enviar").addEventListener("click", async () => {
   const b = $("#ia-enviar"); b.disabled = true;
   try {
     const [modelo, esfuerzo] = $("#ia-modelo").value.split("|");
-    const qs = new URLSearchParams({ ...(ia.sesion ? { sesion: ia.sesion } : {}), modelo, esfuerzo });
+    const bib = $("#ia-bib") && $("#ia-bib").checked ? { biblioteca: "1" } : {};
+    const qs = new URLSearchParams({ ...(ia.sesion ? { sesion: ia.sesion } : {}), modelo, esfuerzo, ...bib });
     const { trabajo, sesion } = await iaApi(`/api/formular?${qs}`, iaSolicitud());
     ia.sesion = sesion;
     const r = await iaSeguir(trabajo);
@@ -11880,14 +11881,17 @@ if (IA_PUBLICADA || /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
     if (!j?.ok) return;
     ia.servidor = true; $("#s-ia").hidden = false;
     $("#ia-servidor").hidden = false; $("#ia-enviar").hidden = false; $("#ia-guardar").hidden = true; $("#ia-modelo").hidden = false;
-    // El modelo elegido se recuerda en este navegador (preferencia de uso; si falla, queda Sonnet · alto).
+    if ($("#ia-bib-wrap")) $("#ia-bib-wrap").hidden = false;
+    // El modelo elegido se recuerda en este navegador (predeterminado: Sonnet · medio, sin biblioteca).
     try { const v = localStorage.getItem("ia-modelo"); if (v && [...$("#ia-modelo").options].some(o => o.value === v)) $("#ia-modelo").value = v; } catch {}
+    try { if ($("#ia-bib") && localStorage.getItem("ia-bib") === "1") $("#ia-bib").checked = true; } catch {}
     $("#ia-guardar").classList.replace("prim", "sec"); $("#ia-respuesta").hidden = true;
     iaBotones();
   }).catch(() => {});
 }
 
 $("#ia-modelo").addEventListener("change", e => { try { localStorage.setItem("ia-modelo", e.target.value); } catch {} });
+if ($("#ia-bib")) $("#ia-bib").addEventListener("change", e => { try { localStorage.setItem("ia-bib", e.target.checked ? "1" : "0"); } catch {} });
 function iaNombreModelo(r) {
   const m = String(r.modelo || ""), nivel = { low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo" }[r.esfuerzo];
   return (/opus/i.test(m) ? "Opus" : /sonnet/i.test(m) ? "Sonnet" : m || "Claude") + (nivel ? " · " + nivel : "");
