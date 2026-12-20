@@ -207,7 +207,7 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
     <div class="portal-form">
       <div class="eyebrow">Portal de pacientes</div>
       <h1>Descarga de historia clínica</h1>
-      <p class="lead">Ingresa tu número de documento y el código de acceso personal que te compartió tu psicólogo.</p>
+      <p class="lead">Ingresa tu número de documento y el código de acceso que recibiste.</p>
       <form id="frm">
         <label for="doc">Número de documento</label>
         <input id="doc" type="text" inputmode="numeric" autocomplete="off" placeholder="Ej. 1065123456" required>
@@ -490,7 +490,7 @@ $("#frm").addEventListener("submit", async e => {
     configurarBotonesPdf();
     prepararPdfEnFondo(datos);
   } catch {
-    err.textContent = "No se encontró una historia disponible con esos datos o el enlace ya venció. Si necesitas una copia nueva, solicítala a tu psicólogo.";
+    err.textContent = "No se encontró una historia disponible con esos datos o el enlace ya venció. Si necesitas un código nuevo, solicítalo directamente.";
   } finally {
     btn.disabled = false; btn.textContent = "Consultar historia clínica";
   }
