@@ -1046,18 +1046,100 @@ function hojaPlan(pl, p, partes = "ambos") {
   }
   return h + "</div>";
 }
-function exportarPlan(pl, partes = "ambos") {
-  if (!pl) return;
-  const tema = temaPlan(pl);
+let regHtml2PdfProm = null;
+function cargarHtml2PdfReg() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  if (!regHtml2PdfProm) {
+    regHtml2PdfProm = new Promise((ok, mal) => {
+      const s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js";
+      s.onload = () => window.html2pdf ? ok(window.html2pdf) : mal(new Error("sin html2pdf"));
+      s.onerror = () => { regHtml2PdfProm = null; mal(new Error("sin red")); };
+      document.head.appendChild(s);
+    });
+  }
+  return regHtml2PdfProm;
+}
+async function descargarPdfDirecto(htmlInterior, tema, titulo, pieTexto) {
+  const h2p = await cargarHtml2PdfReg();
+  const nombre = titulo.replace(/[\\/:*?"<>|]/g, "-") + ".pdf";
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "position:fixed;left:-10000px;top:0;width:740px;background:#fff;padding:0;z-index:-1";
+  const cont = document.createElement("div");
+  cont.className = "hoja t-" + tema + ($("#con-fondo").checked ? "" : " sin-fondo");
+  cont.innerHTML = htmlInterior;
+  wrap.appendChild(cont);
+  document.body.appendChild(wrap);
+  const imgs = [...cont.querySelectorAll("img")].filter(i => !i.complete);
+  if (imgs.length) await Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; })));
+  try {
+    const worker = h2p().set({
+      margin: [12, 12, 16, 12],
+      filename: nombre,
+      image: { type: "jpeg", quality: 0.96 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false },
+      jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".firma", ".inst-t", ".cierre-atencion", "tr"] }
+    }).from(cont).toPdf();
+    const pdf = await worker.get("pdf");
+    const total = pdf.internal.getNumberOfPages();
+    const w = pdf.internal.pageSize.getWidth(), h = pdf.internal.pageSize.getHeight();
+    // Anotar enlaces cliqueables reales (pdf.link) sobre cada <a> del documento.
+    const baseRect = cont.getBoundingClientRect();
+    const mmPorPx = (w - 24) / Math.max(1, baseRect.width);
+    const altoUtilMm = h - 28;
+    for (const a of cont.querySelectorAll("a[href]")) {
+      const url = a.getAttribute("href");
+      if (!/^https?:\/\//i.test(url || "")) continue;
+      for (const r of a.getClientRects()) {
+        if (r.width < 2 || r.height < 2) continue;
+        const xMm = 12 + (r.left - baseRect.left) * mmPorPx;
+        const yTotalMm = (r.top - baseRect.top) * mmPorPx;
+        const pag = Math.min(total, Math.max(1, Math.floor(yTotalMm / altoUtilMm) + 1));
+        const yPagMm = 12 + (yTotalMm - (pag - 1) * altoUtilMm);
+        pdf.setPage(pag);
+        pdf.link(xMm, yPagMm, r.width * mmPorPx, r.height * mmPorPx, { url });
+      }
+    }
+    for (let i = 1; i <= total; i++) {
+      pdf.setPage(i);
+      pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
+      pdf.line(12, h - 12, w - 12, h - 12);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(125, 140, 145);
+      pdf.text(pieTexto, 12, h - 8.5);
+      pdf.text(`${i} / ${total}`, w - 12, h - 8.5, { align: "right" });
+    }
+    const blob = pdf.output("blob");
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = nombre;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } finally {
+    wrap.remove();
+  }
+}
+function imprimirFallback(htmlConFondo, tema, titulo) {
   $("#hoja").className = "hoja t-" + tema + ($("#con-fondo").checked ? "" : " sin-fondo");
-  $("#hoja").innerHTML = `<img class="fondo abajo" src="arte/fondo-${tema}-abajo.webp" alt="">` + hojaPlan(pl, actual, partes);
+  $("#hoja").innerHTML = htmlConFondo;
   const t = document.title;
-  document.title = `${PARTES_ET[partes]} - ${actual.nombre} - ${pl.fecha}`.replace(/[\\/:*?"<>|]/g, "-");
+  document.title = titulo.replace(/[\\/:*?"<>|]/g, "-");
   document.body.dataset.hoja = "1";
   const fin = () => { delete document.body.dataset.hoja; document.title = t; window.removeEventListener("afterprint", fin); };
   window.addEventListener("afterprint", fin);
   const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
   Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+}
+async function exportarPlan(pl, partes = "ambos") {
+  if (!pl) return;
+  const tema = temaPlan(pl);
+  const titulo = `${PARTES_ET[partes]} - ${actual.nombre} - ${pl.fecha}`;
+  const cuerpo = hojaPlan(pl, actual, partes);
+  try {
+    await descargarPdfDirecto(cuerpo, tema, titulo, "Formulación y plan · Uso exclusivo del profesional · Juan Boya Guerra, T.P. 186609");
+  } catch {
+    imprimirFallback(`<img class="fondo abajo" src="arte/fondo-${tema}-abajo.webp" alt="">` + cuerpo, tema, titulo);
+  }
 }
 
 // ---------- Compartir historia clínica con el paciente (solo atenciones, 7 días, revocable) ----------
@@ -1150,21 +1232,16 @@ async function abrirCompartir() {
   };
   mostrarInicio(est);
 }
-function exportar(lista, titulo) {
+async function exportar(lista, titulo) {
   if (!lista.length) return;
   if (!FIRMA && !confirm("Aún no ha cargado su firma en el registro (botón «Cargar firma»). ¿Exportar sin la imagen de la firma?")) return;
-  // El tema lo fija la primera atención (en la historia completa, todas son del mismo paciente).
   const tema = temaDe(lista[0], actual);
-  $("#hoja").className = "hoja t-" + tema + ($("#con-fondo").checked ? "" : " sin-fondo");
-  $("#hoja").innerHTML = `<img class="fondo abajo" src="arte/fondo-${tema}-abajo.webp" alt="">` + lista.map((a, i) => hojaAtencion(a, actual, i > 0)).join("");
-  const t = document.title;
-  document.title = titulo.replace(/[\\/:*?"<>|]/g, "-");
-  document.body.dataset.hoja = "1";
-  const fin = () => { delete document.body.dataset.hoja; document.title = t; window.removeEventListener("afterprint", fin); };
-  window.addEventListener("afterprint", fin);
-  // Imprimir cuando las ilustraciones ya cargaron (si alguna falla, se imprime igual).
-  const imgs = [...$("#hoja").querySelectorAll("img")].filter(i => !i.complete);
-  Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+  const cuerpo = lista.map((a, i) => hojaAtencion(a, actual, i > 0)).join("");
+  try {
+    await descargarPdfDirecto(cuerpo, tema, titulo, "Historia clínica psicológica · Documento confidencial · Juan Boya Guerra, T.P. 186609");
+  } catch {
+    imprimirFallback(`<img class="fondo abajo" src="arte/fondo-${tema}-abajo.webp" alt="">` + cuerpo, tema, titulo);
+  }
 }
 
 // ---------- Compartir historia clínica con el paciente (solo atenciones, 7 días, revocable) ----------
