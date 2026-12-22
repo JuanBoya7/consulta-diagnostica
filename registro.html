@@ -691,6 +691,41 @@ const Almacen = (() => {
 })();
 
 
+// Listas de los datos del paciente (pedido del docente, 2026-12-22). Las comparten la consulta y el editor del
+// registro. «Otro» abre un texto libre: se guarda lo escrito. Un valor de antes que no esté en la lista se
+// conserva como «Otro» con su texto.
+const OTRO_PAC = "__otro";
+const LISTAS_PAC = {
+  sexo: ["Femenino", "Masculino", "Intersexual", "No informa"],
+  genero: ["Mujer cisgénero", "Hombre cisgénero", "Mujer trans", "Hombre trans", "No binaria", "No informa"],
+  escolaridad: ["Ninguna", "Preescolar", "Primaria incompleta o en curso", "Primaria completa", "Secundaria incompleta o en curso", "Secundaria completa (bachiller)",
+    "Técnica o tecnológica incompleta o en curso", "Técnica o tecnológica completa", "Universitaria incompleta o en curso", "Universitaria completa",
+    "Especialización", "Maestría", "Doctorado", "No informa"],
+  estadoCivil: ["Soltero/a", "Casado/a", "Unión libre", "Separado/a", "Divorciado/a", "Viudo/a", "No informa"],
+  remite: ["Iniciativa propia", "Familiar o conocido", "Médico o psiquiatra", "EPS", "Colegio o universidad", "Empresa", "Entidad judicial o ICBF", "No informa"]
+};
+// Listas cerradas (sin «Otro»).
+const LISTA_CERRADA = ["sexo"];
+const escPac = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const enLista = (k, v) => (LISTAS_PAC[k] || []).includes(v);
+// Lleva un texto (p. ej., el que propone Claude) a la opción de la lista, si coincide sin mayúsculas ni tildes.
+function valorDeLista(k, v) {
+  const n = s => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  return (LISTAS_PAC[k] || []).find(o => n(o) === n(v)) || v;
+}
+// atr: atributo con que la página reconoce el campo (data-pac o data-c); va en el menú y en el texto de «Otro».
+function menuPacHtml(k, valor, atr, id) {
+  const v = String(valor ?? "").trim(), otro = !!v && !enLista(k, v), cerrada = LISTA_CERRADA.includes(k) && !otro;
+  return `<select${id ? ` id="${id}"` : ""} ${atr}="${k}" data-menu-pac><option value="">—</option>${LISTAS_PAC[k].map(o => `<option value="${escPac(o)}"${o === v ? " selected" : ""}>${escPac(o)}</option>`).join("")}${cerrada ? "" : `<option value="${OTRO_PAC}"${otro ? " selected" : ""}>Otro</option>`}</select>`
+    + (cerrada ? "" : `<input type="text" ${atr}="${k}" data-otro-pac placeholder="¿Cuál?" aria-label="¿Cuál?" autocomplete="off" value="${otro ? escPac(v) : ""}"${otro ? "" : " hidden"} style="margin-top:6px">`);
+}
+// Al cambiar el menú: muestra u oculta el texto de «Otro» y devuelve el valor que se guarda.
+function alCambiarMenuPac(sel) {
+  const txt = sel.nextElementSibling?.matches?.("[data-otro-pac]") ? sel.nextElementSibling : null, otro = sel.value === OTRO_PAC;
+  if (txt) { txt.hidden = !otro; if (otro) txt.focus(); else txt.value = ""; }
+  return otro ? (txt ? txt.value : "") : sel.value;
+}
+
 // ---------- PDF de la hoja clínica (común al registro y al portal de descarga) ----------
 // html2pdf dibuja la hoja en un lienzo y lo parte en páginas. Aquí se corrige lo que hace mal:
 // la página desplazada corría el contenido y cortaba el final (la firma), y las hojas se partían a mitad
@@ -929,7 +964,7 @@ const PROFESIONAL = { nombre: "Juan Boya Guerra", titulo: "Psicólogo Clínico y
 let FIRMA = null;
 const CAMPOS = [["tipoDoc", "Tipo de documento"], ["documento", "Documento"], ["nacimiento", "Fecha de nacimiento"], ["sexo", "Sexo"], ["genero", "Identidad de género"],
   ["escolaridad", "Escolaridad"], ["ocupacion", "Ocupación"], ["estadoCivil", "Estado civil"], ["residencia", "Lugar de residencia"], ["telefono", "Teléfono"],
-  ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante"], ["remite", "Remitido por"]];
+  ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante"], ["remite", "Remitido por"], ["remiteNombre", "Nombre de quien remite"]];
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -1054,7 +1089,7 @@ $("#volver").addEventListener("click", verLista);
 function pintarFicha(editar) {
   const p = actual, e = edadDe(p.nacimiento);
   if (editar) {
-    $("#ficha").innerHTML = `<h2>Editar datos</h2><div class="form"><label>Nombre completo<input data-c="nombre" value="${esc(p.nombre)}"></label>${CAMPOS.map(([k, et]) => `<label>${et}<input data-c="${k}" type="${k === "nacimiento" ? "date" : "text"}" value="${esc(p[k])}"></label>`).join("")}</div>
+    $("#ficha").innerHTML = `<h2>Editar datos</h2><div class="form"><label>Nombre completo<input data-c="nombre" value="${esc(p.nombre)}"></label>${CAMPOS.map(([k, et]) => LISTAS_PAC[k] ? `<label>${et}${menuPacHtml(k, p[k], "data-c")}</label>` : `<label>${et}<input data-c="${k}" type="${k === "nacimiento" ? "date" : "text"}" value="${esc(p[k])}"></label>`).join("")}</div>
       <div class="fila" style="margin-top:12px"><button type="button" class="prim" data-guardar-ficha>Guardar datos</button><button type="button" class="sec" data-cancelar>Cancelar</button></div>
       <p class="meta">Los PDF usan los datos actuales del paciente.</p>`;
     return;
@@ -1062,6 +1097,7 @@ function pintarFicha(editar) {
   $("#ficha").innerHTML = `<h2 style="margin-bottom:2px">${esc(p.nombre)}</h2><p class="meta">${esc(p.tipoDoc || "")} ${esc(p.documento || "")}${e != null ? ` · ${e} años` : ""}${p.aseguradora ? " · " + esc(p.aseguradora) : ""}${p.telefono ? " · " + esc(p.telefono) : ""}</p>
     <div class="fila" style="margin-top:10px"><a class="boton prim" href="./#seg=${p.id}&ms=1">Nuevo seguimiento</a><button type="button" class="sec" data-historia>Exportar historia completa (PDF)</button>${Almacen.modoActual && Almacen.modoActual() === "nube" ? '<button type="button" class="sec" data-compartir>Compartir historia</button>' : ""}${planesDe(p.id).length ? '<button type="button" class="sec" data-plan-ver>Formulación y plan</button>' : ""}<button type="button" class="sec" data-editar>Editar datos</button><button type="button" class="basura" data-borrar-paciente title="Borrar paciente y toda su historia" aria-label="Borrar paciente y toda su historia">${PAPELERA}</button></div>`;
 }
+$("#ficha").addEventListener("change", e => { if (e.target.dataset.menuPac != null) alCambiarMenuPac(e.target); });
 $("#ficha").addEventListener("click", async e => {
   if (e.target.closest("[data-editar]")) return pintarFicha(true);
   if (e.target.closest("[data-cancelar]")) return pintarFicha();
@@ -1069,7 +1105,7 @@ $("#ficha").addEventListener("click", async e => {
   if (e.target.closest("[data-historia]")) return exportar(atenciones.filter(a => a.pacienteId === actual.id && !a.ilegible).sort(orden), `Historia clínica - ${actual.nombre}`);
   if (e.target.closest("[data-compartir]")) return abrirCompartir();
   if (e.target.closest("[data-guardar-ficha]")) {
-    $("#ficha").querySelectorAll("[data-c]").forEach(i => { actual[i.dataset.c] = i.value.trim(); });
+    $("#ficha").querySelectorAll("[data-c]:not([data-otro-pac])").forEach(i => { actual[i.dataset.c] = (i.dataset.menuPac != null && i.value === OTRO_PAC ? i.nextElementSibling.value : i.value).trim(); });
     actual.actualizado = new Date().toISOString();
     try { await Almacen.guardar("pacientes", actual); pintarFicha(); } catch (err) { alert("No se pudo guardar: " + err.message); }
   }
@@ -1383,7 +1419,7 @@ async function abrirCompartir() {
             nacimiento: p.nacimiento || "", sexo: p.sexo || "", genero: p.genero || "",
             escolaridad: p.escolaridad || "", ocupacion: p.ocupacion || "", estadoCivil: p.estadoCivil || "",
             residencia: p.residencia || "", telefono: p.telefono || "", aseguradora: p.aseguradora || "",
-            acudiente: p.acudiente || "", remite: p.remite || ""
+            acudiente: p.acudiente || "", remite: p.remite || "", remiteNombre: p.remiteNombre || ""
           },
           atenciones: lista.map(a => ({
             tipo: a.tipo, sesion: a.sesion, pob: a.pob, edadRango: a.edadRango, escenario: a.escenario,
@@ -1485,7 +1521,7 @@ async function abrirCompartir() {
             nacimiento: p.nacimiento || "", sexo: p.sexo || "", genero: p.genero || "",
             escolaridad: p.escolaridad || "", ocupacion: p.ocupacion || "", estadoCivil: p.estadoCivil || "",
             residencia: p.residencia || "", telefono: p.telefono || "", aseguradora: p.aseguradora || "",
-            acudiente: p.acudiente || "", remite: p.remite || ""
+            acudiente: p.acudiente || "", remite: p.remite || "", remiteNombre: p.remiteNombre || ""
           },
           atenciones: lista.map(a => ({
             tipo: a.tipo, sesion: a.sesion, pob: a.pob, edadRango: a.edadRango, escenario: a.escenario,

@@ -269,7 +269,7 @@ const FB_CFG = {
 };
 const CAMPOS = [["tipoDoc", "Tipo de documento"], ["documento", "Documento"], ["nacimiento", "Fecha de nacimiento"], ["sexo", "Sexo"], ["genero", "Identidad de género"],
   ["escolaridad", "Escolaridad"], ["ocupacion", "Ocupación"], ["estadoCivil", "Estado civil"], ["residencia", "Lugar de residencia"], ["telefono", "Teléfono"],
-  ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante"], ["remite", "Remitido por"]];
+  ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante"], ["remite", "Remitido por"], ["remiteNombre", "Nombre de quien remite"]];
 const ESTADO_ET = { presuntiva: "Presuntiva", confirmada: "Confirmada", descartada: "Descartada" };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

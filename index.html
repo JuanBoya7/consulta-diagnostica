@@ -263,6 +263,8 @@ body.en-sesion .marco{display:none}
 .vs-fila .ops button[aria-pressed=true][data-vs-r=P]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-dark)}
 .vs-fila .ops button[aria-pressed=true][data-vs-r=D]{border-color:var(--ambar);background:var(--ambar-soft);color:#7a4a17}
 .vs-fila .vs-det{grid-column:1/-1;margin-top:6px}
+.apunte{margin-top:8px}.vs-fila .apunte{grid-column:1/-1;margin-top:4px}.apunte .sec{padding:4px 10px;font-size:.82rem}
+.apunte.abierto{display:flex;gap:6px;align-items:flex-start}.apunte textarea{flex:1;min-height:58px;font:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink);resize:vertical;min-width:0}
 .g-resto{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px}
 .resp{flex-wrap:wrap}
 .resp button[data-r=X],.vs-fila .ops button[data-vs-r=X],.ops button.no-ab{color:var(--ink-faint);background:none;border:1px dashed var(--border);font-weight:500}
@@ -290,7 +292,7 @@ button.no-ab{flex:0 0 auto;border-radius:999px;padding:4px 10px;font-size:.8rem}
 .vs-lista button{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border-radius:0;padding:11px 4px;font-size:1.15rem;border-bottom:1px solid var(--border);color:var(--ink)}
 .vs-lista .box{flex:0 0 22px;height:22px;border:2px solid var(--border);border-radius:6px;margin-top:3px}
 .vs-lista [aria-pressed=true] .box{background:var(--accent);border-color:var(--accent)}
-.vs-lista [data-vs-chk][aria-pressed=true] span:last-child{color:var(--ink-faint);text-decoration:line-through}
+.vs-lista li:not(.indicacion) [data-vs-chk][aria-pressed=true] span:last-child{color:var(--ink-faint);text-decoration:line-through}
 .vs-nav{display:flex;justify-content:space-between;align-items:center;margin-top:16px;gap:10px}
 .vs-nav .pos{font-size:.82rem;color:var(--ink-faint)}
 .vs-grupo{margin-top:12px}
@@ -8951,6 +8953,7 @@ const ESPECIFICADORES = {
    RUTA: bloques.
      tipo "check": ítems que se marcan como realizados. Con «omitible», cada ítem ofrece además
        «No se abordó» (se guarda en ruta.resp["i:" + id] = "X").
+       Un ítem con «indicacion» es una instrucción para Claude: empieza marcado y no sale en el resumen.
      tipo "filtro": áreas con pregunta de filtro y respuesta Presente / Dudoso / Ausente (sin
        marcar = no explorado). Con Presente o Dudoso se abren los detalles.
      aDemanda: las áreas del bloque se muestran como globos y solo se despliega la que el
@@ -8966,6 +8969,8 @@ const ESPECIFICADORES = {
                    («X»): cierra el tema y lo omite en la historia
      q / qInf      pregunta (qInf: a cuidadores o al niño, si cambia)
      grupo         clave de GRUPOS: las áreas seguidas del mismo grupo van juntas, una fila cada una
+     apunte        true (en el área o en su grupo): ofrece «+ Apunte», un texto propio que va al resumen y a
+                   Claude; no marca criterios ni sugiere hipótesis
      pob           "adultos" | "infancia" (por defecto, ambas)
      sug           hipótesis que sugiere un Presente o un Dudoso (ids de hipotesis.js)
      alerta        aviso que aparece con Presente o Dudoso
@@ -8998,7 +9003,7 @@ const OPS_SIT = [["P", "Con dificultad"], ["D", "Dudoso"], ["A", "Sin dificultad
 // Áreas que se muestran juntas, en una sola tarjeta con una fila por área (campo «grupo»).
 const GRUPOS = {
   situacion: { t: "Situación de vida", q: "¿Cómo está en cada uno de estos temas?", qInf: "¿Cómo están la familia y el niño en cada uno de estos temas?",
-    resto: "Lo demás, sin dificultad" }
+    resto: "Lo demás, sin dificultad", apunte: true }
 };
 
 const RUTA = [
@@ -9047,6 +9052,46 @@ const RUTA = [
         { t: "Maltrato o abuso, actual o en la infancia", m: ["z-maltrato:0"], sug: ["z-maltrato", "tept"] },
         { t: "Acoso en el colegio, el trabajo o por redes", sug: ["z-exclusion"] },
         { t: "Ha pensado en hacerle daño a otra persona", eem: ["contenido", "refiere ideas de hacer daño a otros"] }] }] },
+
+  // El contexto va antes que los síntomas: se responden mejor conociendo la vida de la persona (pedido del docente, 2026-12-22).
+  { id: "contexto", t: "Contexto", tipo: "filtro", areas: [
+    // Situación de vida: una fila con su propia respuesta por tema (pedido del docente, 2026-12-22).
+    { id: "sit-pareja", grupo: "situacion", t: "Pareja", pob: "adultos", ops: [...OPS_SIT, ["N", "No tiene pareja"]], q: "¿Cómo están las cosas con su pareja?",
+      det: [
+        { t: "Conflictos de pareja", sug: ["z-pareja"] },
+        { t: "Separación o divorcio", sug: ["z-separacion"] }] },
+    { id: "sit-familia", grupo: "situacion", t: "Familia", ops: OPS_SIT, q: "¿Cómo están las cosas en la familia?",
+      det: [
+        { t: "Conflictos con familiares", pob: "adultos" },
+        { t: "Separación o divorcio en la familia", sug: ["z-separacion"] },
+        { t: "Conflicto entre los padres que afecta al niño", pob: "infancia", sug: ["z-conflicto-parental"] },
+        { t: "Relación difícil entre padres e hijo", pob: "infancia", sug: ["z-padres"] },
+        { t: "Cuida a un familiar dependiente", pob: "adultos", sug: ["z-cuidador"] }] },
+    { id: "sit-trabajo", grupo: "situacion", t: "Trabajo o estudio", pob: "adultos", ops: OPS_SIT, q: "¿Cómo va en el trabajo o el estudio?",
+      det: [
+        { t: "Desempleo o desgaste laboral", sug: ["z-empleo"] },
+        { t: "Problemas en el colegio o la universidad", sug: ["z-escolar"] }] },
+    { id: "sit-colegio", grupo: "situacion", t: "Colegio", pob: "infancia", ops: OPS_SIT, q: "¿Cómo va en el colegio?",
+      det: [
+        { t: "Problemas en el colegio", sug: ["z-escolar"] }] },
+    { id: "sit-vivienda", grupo: "situacion", t: "Vivienda y convivencia", ops: OPS_SIT, q: "¿Dónde y con quién vive?",
+      det: [
+        { t: "Sin vivienda o vivienda insegura", sug: ["z-vivienda"] },
+        { t: "Vive sin compañía y eso le afecta", pob: "adultos", sug: ["z-solo"] }] },
+    { id: "sit-dinero", grupo: "situacion", t: "Dinero", ops: OPS_SIT, q: "¿Alcanza el dinero para lo necesario?",
+      det: [
+        { t: "Ingresos insuficientes", sug: ["z-pobreza"] }] },
+    { id: "sit-legal", grupo: "situacion", t: "Asuntos legales", ops: OPS_SIT, q: "¿Hay algún problema legal?",
+      det: [
+        { t: "Problemas legales", sug: ["z-legal"] }] },
+    { id: "sit-migracion", grupo: "situacion", t: "Migración y entorno", ops: OPS_SIT, q: "¿Ha cambiado de ciudad o de país? ¿Cómo se ha sentido en el lugar donde vive?",
+      det: [
+        { t: "Migración o dificultad para adaptarse", sug: ["z-aculturacion"] },
+        { t: "Discriminación", sug: ["z-discriminacion"] }] },
+    { id: "sit-cambios", grupo: "situacion", t: "Cambios de etapa o de salud", ops: OPS_SIT, q: "¿Ha tenido cambios importantes de etapa o de salud?",
+      det: [
+        { t: "Transición vital (jubilación, nacimiento, salida de casa)", sug: ["z-fase"] },
+        { t: "No sigue el tratamiento médico indicado", pob: "adultos", sug: ["z-adherencia"] }] }] },
 
   { id: "basicas", t: "Áreas básicas", tipo: "filtro", obligatorio: true, areas: [
     { id: "animo", t: "Ánimo",
@@ -9302,45 +9347,9 @@ const RUTA = [
       qInf: "¿Hay algo de su identidad de género o de su cuerpo que le cause malestar?",
       sug: ["sexual", "genero", "parafilico"] }] },
 
-  { id: "contexto", t: "Contexto, funcionamiento y recursos", tipo: "filtro", areas: [
-    // Situación de vida: una fila con su propia respuesta por tema (pedido del docente, 2026-12-22).
-    { id: "sit-pareja", grupo: "situacion", t: "Pareja", pob: "adultos", ops: [...OPS_SIT, ["N", "No tiene pareja"]], q: "¿Cómo están las cosas con su pareja?",
-      det: [
-        { t: "Conflictos de pareja", sug: ["z-pareja"] },
-        { t: "Separación o divorcio", sug: ["z-separacion"] }] },
-    { id: "sit-familia", grupo: "situacion", t: "Familia", ops: OPS_SIT, q: "¿Cómo están las cosas en la familia?",
-      det: [
-        { t: "Conflictos con familiares", pob: "adultos" },
-        { t: "Separación o divorcio en la familia", sug: ["z-separacion"] },
-        { t: "Conflicto entre los padres que afecta al niño", pob: "infancia", sug: ["z-conflicto-parental"] },
-        { t: "Relación difícil entre padres e hijo", pob: "infancia", sug: ["z-padres"] },
-        { t: "Cuida a un familiar dependiente", pob: "adultos", sug: ["z-cuidador"] }] },
-    { id: "sit-trabajo", grupo: "situacion", t: "Trabajo o estudio", pob: "adultos", ops: OPS_SIT, q: "¿Cómo va en el trabajo o el estudio?",
-      det: [
-        { t: "Desempleo o desgaste laboral", sug: ["z-empleo"] },
-        { t: "Problemas en el colegio o la universidad", sug: ["z-escolar"] }] },
-    { id: "sit-colegio", grupo: "situacion", t: "Colegio", pob: "infancia", ops: OPS_SIT, q: "¿Cómo va en el colegio?",
-      det: [
-        { t: "Problemas en el colegio", sug: ["z-escolar"] }] },
-    { id: "sit-vivienda", grupo: "situacion", t: "Vivienda y convivencia", ops: OPS_SIT, q: "¿Dónde y con quién vive?",
-      det: [
-        { t: "Sin vivienda o vivienda insegura", sug: ["z-vivienda"] },
-        { t: "Vive sin compañía y eso le afecta", pob: "adultos", sug: ["z-solo"] }] },
-    { id: "sit-dinero", grupo: "situacion", t: "Dinero", ops: OPS_SIT, q: "¿Alcanza el dinero para lo necesario?",
-      det: [
-        { t: "Ingresos insuficientes", sug: ["z-pobreza"] }] },
-    { id: "sit-legal", grupo: "situacion", t: "Asuntos legales", ops: OPS_SIT, q: "¿Hay algún problema legal?",
-      det: [
-        { t: "Problemas legales", sug: ["z-legal"] }] },
-    { id: "sit-migracion", grupo: "situacion", t: "Migración y entorno", ops: OPS_SIT, q: "¿Ha cambiado de ciudad o de país? ¿Cómo se ha sentido en el lugar donde vive?",
-      det: [
-        { t: "Migración o dificultad para adaptarse", sug: ["z-aculturacion"] },
-        { t: "Discriminación", sug: ["z-discriminacion"] }] },
-    { id: "sit-cambios", grupo: "situacion", t: "Cambios de etapa o de salud", ops: OPS_SIT, q: "¿Ha tenido cambios importantes de etapa o de salud?",
-      det: [
-        { t: "Transición vital (jubilación, nacimiento, salida de casa)", sug: ["z-fase"] },
-        { t: "No sigue el tratamiento médico indicado", pob: "adultos", sug: ["z-adherencia"] }] },
-    { id: "funcionamiento", t: "Funcionamiento",
+  // Va después de los síntomas porque pregunta cuánto le afecta «todo esto» (2026-12-22).
+  { id: "funcionamiento", t: "Funcionamiento", tipo: "filtro", areas: [
+    { id: "funcionamiento", t: "Funcionamiento", apunte: true,
       q: "¿Cuánto le afecta todo esto en el trabajo o el estudio, en la casa y en sus relaciones?",
       qInf: "¿Cuánto le afecta en el colegio, en la casa y con sus amigos?",
       det: [
@@ -9350,7 +9359,8 @@ const RUTA = [
     { id: "red", t: "Red de apoyo: con quién cuenta" },
     { id: "fortalezas", t: "Fortalezas, intereses y lo que le ha funcionado antes" },
     { id: "objetivos", t: "Qué le gustaría lograr" },
-    { id: "devolucion", t: "Devolución breve y acuerdos para la siguiente sesión" }] }
+    { id: "devolucion", t: "Devolución breve y acuerdos para la siguiente sesión" },
+    { id: "devs", t: "Recoger las devoluciones que hice a lo largo de la sesión", indicacion: "devoluciones" }] }
 ];
 
 const RUTA_SEG = [
@@ -9377,13 +9387,14 @@ const RUTA_SEG = [
         { t: "Quiere cambiar los objetivos o el ritmo" },
         { t: "Considera abandonar el proceso" },
         { t: "Requiere remisión o trabajo con otro profesional" }] },
-    RUTA.find(b => b.id === "contexto").areas.find(a => a.id === "funcionamiento")] },
+    RUTA.find(b => b.id === "funcionamiento").areas.find(a => a.id === "funcionamiento")] },
   // Si aparecen síntomas nuevos, las áreas de la consulta inicial se abren a demanda (2026-12-07).
   RUTA.find(b => b.aDemanda),
   { id: "s-cierre", t: "Cierre", tipo: "check", omitible: true, items: [
     { id: "s-resumen", t: "Resumen de lo trabajado" },
     { id: "s-tareas-nuevas", t: "Tareas para la próxima sesión" },
-    { id: "s-cita", t: "Fecha de la próxima cita" }] }
+    { id: "s-cita", t: "Fecha de la próxima cita" },
+    { id: "devs", t: "Recoger las devoluciones que hice a lo largo de la sesión", indicacion: "devoluciones" }] }
 ];
 
 const EXAMEN = [
@@ -9613,7 +9624,8 @@ const marcas = {};   // marcas[id] = { "k": true | { síntoma: true } }  (lo que
 let marcasRuta = {}; // igual, pero derivado de las respuestas de la ruta; lo de la tarjeta prevalece
 // Ruta: resp[área] = "P" | "D" | "A" (sin clave = no explorado); det[área][i] = true; chk[ítem] = true.
 // manual[área] = true: área abierta a mano (sin pregunta general que la despliegue).
-const ruta = { resp: {}, det: {}, chk: {}, manual: {} };
+// nota[área] = apunte propio del clínico: va al resumen y a Claude, sin marcar criterios ni sugerir hipótesis.
+const ruta = { resp: {}, det: {}, chk: {}, manual: {}, nota: {} };
 let modo = "inicial"; // «seguimiento» usa RUTA_SEG (solo en la versión local, desde el registro)
 const eem = {};      // eem[dominio] = Set de índices de opciones observadas
 // Examen mental por defecto (decisión del docente, 2026-11-22): lo que el clínico no ha tocado
@@ -9957,7 +9969,7 @@ $("#nueva").addEventListener("click", () => {
 function reiniciarConsulta() {
   if (vs.activa) salirSesion();
   elegidas.splice(0);
-  for (const o of [marcas, ruta.resp, ruta.det, ruta.chk, ruta.manual, eem]) for (const k in o) delete o[k];
+  for (const o of [marcas, ruta.resp, ruta.det, ruta.chk, ruta.manual, ruta.nota, eem]) for (const k in o) delete o[k];
   eemTocado.clear(); eemRevisado = false; vs.t0 = null; vs.cur = null;
   instAplicados = []; $("#devolucion-texto").value = ""; acuerdosSesion.clear(); acuerdosPrevios.clear(); pintarAcuerdos(); pintarInstrumentos();
   segPrevio = null; if ($("#s-anterior")) $("#s-anterior").hidden = true;
@@ -9981,14 +9993,36 @@ const OPS_BASE = [["P", "Presente"], ["D", "Dudoso"], ["A", "Ausente"]];
 const NO_AB = ["X", "No se abordó"];
 const opsDe = a => [...(a.ops || OPS_BASE), NO_AB];
 // Ítems de casilla (bloques «omitible»): la marca va en ruta.resp con «i:» para no chocar con las áreas.
+// Ítems «indicacion» (2026-12-22): no son algo que se haga en la sesión, sino una instrucción para Claude. Empiezan
+// marcados, no cuentan en el avance ni salen en el resumen; iaSolicitud los lleva aparte.
+const itemMarcado = it => it.indicacion ? ruta.chk[it.id] !== false : !!ruta.chk[it.id];
+const itemsCuenta = b => b.items.filter(visible).filter(it => !it.indicacion);
+const recogerDevoluciones = () => rutaActual().some(b => (b.items || []).some(it => it.indicacion === "devoluciones" && itemMarcado(it)));
+// Apunte propio en un área: solo en las que lo permiten y si el tema no quedó en «No se abordó».
+const admiteApunte = a => (a.apunte || !!(a.grupo && GRUPOS[a.grupo].apunte)) && ruta.resp[a.id] !== "X";
+const apunteDe = a => admiteApunte(a) ? (ruta.nota[a.id] || "").trim() : "";
+const apunteHtml = a => !admiteApunte(a) ? "" : ruta.nota[a.id] == null
+  ? `<div class="apunte"><button type="button" class="sec" data-apunte="${a.id}">+ Apunte</button></div>`
+  : `<div class="apunte abierto"><textarea data-apunte-txt="${a.id}" rows="2" aria-label="Apunte sobre ${esc(a.t)}" placeholder="Lo que refiere, con sus detalles">${esc(ruta.nota[a.id])}</textarea><button type="button" class="sec" data-apunte-quitar="${a.id}" aria-label="Quitar el apunte de ${esc(a.t)}">×</button></div>`;
+// Clic en «+ Apunte» o en su ×. Devuelve true si lo atendió; repintar es de cada vista.
+function clicApunte(t, caja, repintar) {
+  const D = t.dataset, id = D.apunte || D.apunteQuitar; if (!id) return false;
+  if (D.apunte) ruta.nota[id] = "";
+  else { if ((ruta.nota[id] || "").trim() && !confirm("¿Quitar este apunte?")) return true; delete ruta.nota[id]; }
+  if (typeof sucio !== "undefined") sucio = true;
+  repintar();
+  if (D.apunte) document.querySelector(`${caja} [data-apunte-txt="${id}"]`)?.focus();
+  return true;
+}
+function escribirApunte(t) { if (t.dataset.apunteTxt == null) return false; ruta.nota[t.dataset.apunteTxt] = t.value; if (typeof sucio !== "undefined") sucio = true; return true; }
 const itemOmitido = it => !ruta.chk[it.id] && ruta.resp["i:" + it.id] === "X";
-const itemCerrado = it => !!ruta.chk[it.id] || itemOmitido(it);
+const itemCerrado = it => itemMarcado(it) || itemOmitido(it);
 const textoItem = it => (pob() === "infancia" && it.tInf) || it.t;
 function omitirItem(id) { const k = "i:" + id; if (ruta.resp[k] && !ruta.chk[id]) delete ruta.resp[k]; else { ruta.resp[k] = "X"; delete ruta.chk[id]; } }
-function omitirResto(idB) { const b = rutaActual().find(x => x.id === idB); for (const it of b.items.filter(visible)) if (!itemCerrado(it) && it.id !== POOL_ITEM[idB]) ruta.resp["i:" + it.id] = "X"; }
+function omitirResto(idB) { const b = rutaActual().find(x => x.id === idB); for (const it of b.items.filter(visible)) if (!it.indicacion && !itemCerrado(it) && it.id !== POOL_ITEM[idB]) ruta.resp["i:" + it.id] = "X"; }
 const itemsOmitidos = () => rutaActual().filter(b => b.omitible).flatMap(b => b.items.filter(visible).filter(itemOmitido).map(it => `${b.t}: ${textoItem(it)}`));
-const omitirItemHtml = (b, it) => b.omitible && it.id !== POOL_ITEM[b.id] ? `<button type="button" class="no-ab" data-omitir="${it.id}" aria-pressed="${itemOmitido(it)}">${NO_AB[1]}</button>` : "";
-const omitirRestoHtml = b => b.omitible && b.items.filter(visible).some(it => !itemCerrado(it) && it.id !== POOL_ITEM[b.id]) ? `<div class="g-resto"><button type="button" class="sec" data-omitir-resto="${b.id}">Lo demás no se abordó</button></div>` : "";
+const omitirItemHtml = (b, it) => b.omitible && !it.indicacion && it.id !== POOL_ITEM[b.id] ? `<button type="button" class="no-ab" data-omitir="${it.id}" aria-pressed="${itemOmitido(it)}">${NO_AB[1]}</button>` : "";
+const omitirRestoHtml = b => b.omitible && itemsCuenta(b).some(it => !itemCerrado(it) && it.id !== POOL_ITEM[b.id]) ? `<div class="g-resto"><button type="button" class="sec" data-omitir-resto="${b.id}">Lo demás no se abordó</button></div>` : "";
 // Áreas para profundizar que no se abrieron: si no salieron en la sesión, tampoco se echan en falta.
 const areasSinAbrir = () => { const ab = desplegadas(); return rutaActual().filter(b => b.aDemanda).flatMap(b => b.areas.filter(visible).filter(a => !ab.has(a.id))); };
 const noAbordadas = () => areasVisibles().filter(a => ruta.resp[a.id] === "X");
@@ -10034,7 +10068,7 @@ function areaHtml(a) {
     const sug = sugeridasDe(a);
     if (sug.length) html += `<div class="sug-fila">Explorar: ${sug.map(botonSug).join("")}</div>`;
   }
-  return html + "</div>";
+  return html + apunteHtml(a) + "</div>";
 }
 // Áreas de un mismo grupo (GRUPOS de ruta.js): una caja con una fila por área.
 function porGrupos(areas) {
@@ -10058,8 +10092,8 @@ function pintarRuta() {
   const ab = desplegadas();
   for (const b of rutaActual()) {
     if (b.tipo === "check") {
-      const items = b.items.filter(visible), n = items.filter(itemCerrado).length;
-      html += `<div class="bloque" id="b-${b.id}"><h3>${esc(b.t)} <span class="cuenta">${n} de ${items.length}</span></h3><div class="checks">${items.map(it => `<div class="chk-fila${itemOmitido(it) ? " omitido" : ""}"><label><input type="checkbox" data-chk="${it.id}"${ruta.chk[it.id] ? " checked" : ""}> ${esc(textoItem(it))}</label>${omitirItemHtml(b, it)}</div>`).join("")}</div>${omitirRestoHtml(b)}</div>`;
+      const items = b.items.filter(visible), cu = itemsCuenta(b), n = cu.filter(itemCerrado).length;
+      html += `<div class="bloque" id="b-${b.id}"><h3>${esc(b.t)} <span class="cuenta">${n} de ${cu.length}</span></h3><div class="checks">${items.map(it => `<div class="chk-fila${itemOmitido(it) ? " omitido" : ""}"><label><input type="checkbox" data-chk="${it.id}"${itemMarcado(it) ? " checked" : ""}> ${esc(textoItem(it))}</label>${omitirItemHtml(b, it)}</div>`).join("")}</div>${omitirRestoHtml(b)}</div>`;
     } else {
       const areas = areasDe(b, ab), n = areas.filter(a => ruta.resp[a.id]).length;
       html += `<div class="bloque${b.fijo ? " riesgo" : ""}" id="b-${b.id}"><h3${b.fijo || b.obligatorio ? ' class="oblig"' : ""}><span>${esc(b.t)}</span> <span class="cuenta">${areas.length ? `${n} de ${areas.length}` : ""}</span></h3>`;
@@ -10113,7 +10147,7 @@ function pintarLaterales() {
   h += `<div class="lat-t">Entrevista</div><ul>`;
   if ($("#s-datos")) h += item("s-datos", "Datos de la atención", "entrevista");
   for (const b of rutaActual()) {
-    const extra = b.tipo === "check" ? `${b.items.filter(visible).filter(itemCerrado).length}/${b.items.filter(visible).length}` : "";
+    const extra = b.tipo === "check" ? `${itemsCuenta(b).filter(itemCerrado).length}/${itemsCuenta(b).length}` : "";
     h += item("b-" + b.id, b.t, "entrevista", false, null, extra);
     if (b.tipo === "filtro") for (const { g, a, areas } of porGrupos(areasDe(b, ab))) {
       if (g) { h += item("g-" + g, GRUPOS[g].t, "entrevista", true, estadoGrupo(areas) ? "r-" + estadoGrupo(areas) : "vacio", `${areas.filter(x => ruta.resp[x.id]).length}/${areas.length}`); continue; }
@@ -10155,11 +10189,13 @@ function actualizarRuta() {
 $("#ruta").addEventListener("click", e => {
   const om = e.target.closest("[data-omitir], [data-omitir-resto]"); if (om) { if (om.dataset.omitir) omitirItem(om.dataset.omitir); else omitirResto(om.dataset.omitirResto); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
   const gr = e.target.closest("[data-g-resto]"); if (gr) { grupoResto(gr.dataset.gResto, gr.dataset.gR); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
+  const ap = e.target.closest("[data-apunte], [data-apunte-quitar]"); if (ap) { clicApunte(ap, "#ruta", actualizarRuta); return; }
   const b = e.target.closest("[data-r]");
   if (b) { const a = b.dataset.area; ruta.resp[a] = ruta.resp[a] === b.dataset.r ? undefined : b.dataset.r; if (!ruta.resp[a]) delete ruta.resp[a]; actualizarRuta(); return; }
   const s = e.target.closest("[data-add]"); if (s) { alternar(s.dataset.add, true); return; }
   clicGlobo(e);
 });
+$("#ruta").addEventListener("input", e => { escribirApunte(e.target); });
 $("#ruta").addEventListener("change", e => {
   const i = e.target;
   if (i.dataset.chk) { ruta.chk[i.dataset.chk] = i.checked; delete ruta.resp["i:" + i.dataset.chk]; pintarRuta(); return; }
@@ -10381,7 +10417,7 @@ function relojSesion() {
 }
 function estadoBloqueSesion(b) {
   const ab = desplegadas();
-  if (b.tipo === "check") { const it = b.items.filter(visible); return { n: it.filter(itemCerrado).length, de: it.length }; }
+  if (b.tipo === "check") { const it = itemsCuenta(b); return { n: it.filter(itemCerrado).length, de: it.length }; }
   const ar = areasDe(b, ab); return { n: ar.filter(a => ruta.resp[a.id]).length, de: ar.length, dem: b.aDemanda };
 }
 function pintarSesion() {
@@ -10395,7 +10431,7 @@ function pintarSesion() {
     let cls = e.de && e.n >= e.de ? "hecha" : e.n ? "parcial" : "";
     if (e.dem && !e.de && j < fi) cls = "hecha";
     if ((b.fijo || b.obligatorio) && j < fi && e.n < e.de) cls = "falta";
-    return `<button type="button" class="vs-fase ${cls}${j === fi ? " actual" : ""}" data-vs-fase="${j}">${esc(b.t.replace(/ y antecedentes|, funcionamiento y recursos| para profundizar/, ""))}</button>`;
+    return `<button type="button" class="vs-fase ${cls}${j === fi ? " actual" : ""}" data-vs-fase="${j}">${esc(b.t.replace(/ y antecedentes| para profundizar/, ""))}</button>`;
   }).join("");
   const rb = rutaActual().find(b => b.fijo);
   const riesgo = rb ? areasDe(rb).map(a => { const r = ruta.resp[a.id]; return `<button type="button" class="vs-rp${r ? " r-" + r : ""}" data-vs-ir="a:${a.id}">${esc(a.t)}: <b>${r ? esc(etResp(a, r)) : "sin explorar"}</b></button>`; }).join("") : "";
@@ -10429,7 +10465,7 @@ function sesionCheck(c) {
   }
   const extra = ["recursos", "s-cierre"].includes(c.b.id) ? sesionCierreExtra(c) : "";
   return `<div class="vs-card"><div class="vs-eti">${esc(c.b.t)}</div><ul class="vs-lista">${c.b.items.filter(visible).filter(it => it.id !== POOL_ITEM[c.b.id]).map(it =>
-    `<li class="${itemOmitido(it) ? "omitido" : ""}"><button type="button" data-vs-chk="${it.id}" aria-pressed="${!!ruta.chk[it.id]}"><span class="box"></span><span>${esc(textoItem(it))}</span></button>${omitirItemHtml(c.b, it)}</li>`).join("")}</ul>${omitirRestoHtml(c.b)}${extra}${falta}</div>`;
+    `<li class="${itemOmitido(it) ? "omitido" : it.indicacion ? "indicacion" : ""}"><button type="button" data-vs-chk="${it.id}" aria-pressed="${itemMarcado(it)}"><span class="box"></span><span>${esc(textoItem(it))}</span></button>${omitirItemHtml(c.b, it)}</li>`).join("")}</ul>${omitirRestoHtml(c.b)}${extra}${falta}</div>`;
 }
 function chipsAreasSesion(b, conSugeridas) {
   const H0 = new Set(hipSugeridas()), ab = desplegadas(), todas = ordenadas(b).filter(visible);
@@ -10452,7 +10488,7 @@ function sesionGrupo(c) {
     const r = ruta.resp[a.id], dets = r === "P" || r === "D" ? detVisibles(a) : [];
     return `<div class="vs-fila${a === sig ? " sig" : ""}" data-vs-fila="${a.id}" role="group" aria-label="${esc(a.t)}"><div class="tema"><b>${esc(a.t)}</b><small>${esc((pob() === "infancia" && a.qInf) || a.q)}</small></div>
       <div class="ops">${opsDe(a).map(([x, et], j) => `<button type="button" data-vs-r="${x}" aria-pressed="${r === x}">${esc(et)}${a === sig ? `<kbd>${j + 1}</kbd>` : ""}</button>`).join("")}</div>
-      ${dets.length ? `<div class="vs-det">${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}</div>`;
+      ${dets.length ? `<div class="vs-det">${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}${apunteHtml(a)}</div>`;
   }).join("")}</div>${restoHtml(c.g, c.areas)}</div>`;
 }
 function sesionArea(c) {
@@ -10461,10 +10497,10 @@ function sesionArea(c) {
   // En seguimiento, lo acordado la vez anterior queda a la vista al preguntar por las tareas.
   const prev = a.id === "s-tareas" && segPrevio && segPrevio.acordado.length
     ? `<div class="vs-prev"><b>Acordado en la sesión anterior</b><ul>${segPrevio.acordado.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>` : "";
-  return `<div class="vs-card${c.b.fijo ? " riesgo" : ""}"><div class="vs-eti">${esc(c.b.t)} · ${esc(a.t)}</div>${prev}<p class="vs-q">${esc(q)}</p>
+  return `<div class="vs-card${c.b.fijo ? " riesgo" : ""}"><div class="vs-eti">${esc(c.b.t)}${c.b.t === a.t ? "" : " · " + esc(a.t)}</div>${prev}<p class="vs-q">${esc(q)}</p>
     <div class="vs-resp">${opsDe(a).map(([x, et], j) => `<button type="button" data-vs-r="${x}" aria-pressed="${r === x}">${esc(et)}<kbd>${j + 1}</kbd></button>`).join("")}</div>
     ${abierta && a.alerta ? `<p class="alerta">${esc(a.alerta)}</p>` : ""}
-    ${abierta && dets.length ? `<div class="vs-det"><span class="lbl">Toque lo que aparezca en el relato:</span>${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}</div>`;
+    ${abierta && dets.length ? `<div class="vs-det"><span class="lbl">Toque lo que aparezca en el relato:</span>${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}${apunteHtml(a)}</div>`;
 }
 function sesionHoja() {
   const cerrar = '<button type="button" class="sec" data-vs-cerrar title="Tecla Esc">Cerrar</button>';
@@ -10502,6 +10538,7 @@ for (const id of ["dlg-consent", "dlg-eem", "dlg-seg"]) { const d = document.get
 $("#sesion-entrar").addEventListener("click", entrarSesion);
 $("#vista-sesion").addEventListener("input", e => {
   const t = e.target;
+  if (escribirApunte(t)) return;
   if (t.id === "vs-inst-busca") { inst.busca = t.value; $("#vs-inst-res").innerHTML = instResultados(); }
   else if (t.id === "vs-devolucion") { $("#devolucion-texto").value = t.value; marcarCierre(); }
   else if (t.id === "vs-inst-int") { inst.texto = t.value; inst.textoEditado = true; }
@@ -10523,6 +10560,7 @@ $("#vista-sesion").addEventListener("click", e => {
   const t = e.target.closest("button, [data-vs-cerrar]"); if (!t) return;
   const D = t.dataset, c = tarjetasSesion()[idxSesion(tarjetasSesion())];
   const fila = c.g && t.closest("[data-vs-fila]")?.dataset.vsFila;
+  if (clicApunte(t, "#vista-sesion", cambioSesion)) return;
   if (D.gResto) { grupoResto(D.gResto, D.gR); cambioSesion(); }
   else if (fila && D.vsR) { if (ruta.resp[fila] === D.vsR) delete ruta.resp[fila]; else ruta.resp[fila] = D.vsR; cambioSesion(); }
   else if (fila && D.vsDet != null) { const m = ruta.det[fila] = ruta.det[fila] || {}; m[D.vsDet] = !m[D.vsDet]; cambioSesion(); }
@@ -10534,7 +10572,7 @@ $("#vista-sesion").addEventListener("click", e => {
     if (r && (!["P", "D"].includes(r) || (!detVisibles(a).length && !a.alerta))) moverSesion(1);
   }
   else if (D.vsDet != null && c.a) { const m = ruta.det[c.a.id] = ruta.det[c.a.id] || {}; m[D.vsDet] = !m[D.vsDet]; cambioSesion(); }
-  else if (D.vsChk) { ruta.chk[D.vsChk] = !ruta.chk[D.vsChk]; delete ruta.resp["i:" + D.vsChk]; cambioSesion(); }
+  else if (D.vsChk) { ruta.chk[D.vsChk] = t.getAttribute("aria-pressed") !== "true"; delete ruta.resp["i:" + D.vsChk]; cambioSesion(); }
   else if (D.omitir) { omitirItem(D.omitir); cambioSesion(); }
   else if (D.omitirResto) { omitirResto(D.omitirResto); cambioSesion(); }
   else if (D.vsArea) {
@@ -10920,18 +10958,18 @@ function resumenRuta() {
   const l = [], ab = desplegadas();
   for (const b of rutaActual()) {
     if (b.tipo === "check") {
-      const hechos = b.items.filter(visible).filter(it => ruta.chk[it.id]).map(it => ((pob() === "infancia" && it.tInf) || it.t).toLowerCase());
+      const hechos = itemsCuenta(b).filter(it => ruta.chk[it.id]).map(it => ((pob() === "infancia" && it.tInf) || it.t).toLowerCase());
       if (hechos.length) l.push(`${b.t}: ${hechos.join("; ")}.`);
       continue;
     }
     for (const a of areasDe(b, ab)) {
-      const r = ruta.resp[a.id]; if (!r || r === "X") continue;
+      const r = ruta.resp[a.id], ap = apunteDe(a).replace(/\s*\n\s*/g, " "); if ((!r && !ap) || r === "X") continue;
       const det = detMarcados(a).map(d => ((pob() === "infancia" && d.tInf) || d.t).toLowerCase());
-      l.push(`${a.t}: ${etResp(a, r).toLowerCase()}${det.length ? " — " + det.join("; ") : ""}.`);
+      l.push(`${a.t}: ${[r && etResp(a, r).toLowerCase() + (det.length ? " — " + det.join("; ") : ""), ap && "apunte: " + ap.replace(/[.\s]+$/, "")].filter(Boolean).join("; ")}.`);
     }
   }
   // Un grupo sin ninguna respuesta se nombra una sola vez.
-  const sin = porGrupos(areasVisibles()).flatMap(x => x.g && !estadoGrupo(x.areas) ? [GRUPOS[x.g].t.toLowerCase()] : (x.areas || [x.a]).filter(a => !ruta.resp[a.id]).map(a => a.t.toLowerCase()));
+  const sin = porGrupos(areasVisibles()).flatMap(x => x.g && !estadoGrupo(x.areas) && !x.areas.some(apunteDe) ? [GRUPOS[x.g].t.toLowerCase()] : (x.areas || [x.a]).filter(a => !ruta.resp[a.id] && !apunteDe(a)).map(a => a.t.toLowerCase()));
   if (l.length && sin.length) l.push(`Áreas no exploradas: ${sin.join(", ")}.`);
   return l;
 }
@@ -11499,6 +11537,8 @@ Ideas de muerte o de suicidio, plan, intentos, acceso a medios, autolesiones, vi
 Cómo afecta el problema el trabajo o el estudio, la casa y las relaciones.
 ## Recursos y expectativas
 Fortalezas, lo que le ha funcionado y lo que espera de la atención.
+## Intervenciones y devoluciones
+Lo que se trabajó durante la sesión: devoluciones, psicoeducación, reencuadres y ejercicios, con el tema al que respondían y lo que la persona hizo con ello. Si no hubo, omite el apartado con su título.
 ## Acuerdos y plan
 Acuerdos de la sesión, tareas, remisiones y próxima cita.`,
 
@@ -11519,6 +11559,7 @@ Usa exactamente estos títulos, en este orden y con este formato:
 ## Evolución desde la sesión anterior
 Cambios en los síntomas, sucesos nuevos y cumplimiento de las tareas acordadas.
 ## Intervenciones realizadas
+Técnicas, psicoeducación y devoluciones hechas en la sesión, con el tema al que respondían.
 ## Respuesta del consultante
 Lo que comprendió, practicó o resolvió en la sesión y las dificultades que aparecieron.
 ## Valoración del riesgo
@@ -11527,6 +11568,41 @@ Si se exploró riesgo suicida, violencia o autolesiones y qué se encontró. Si 
 ## Plan para la próxima sesión`
 };
 
+
+// Listas de los datos del paciente (pedido del docente, 2026-12-22). Las comparten la consulta y el editor del
+// registro. «Otro» abre un texto libre: se guarda lo escrito. Un valor de antes que no esté en la lista se
+// conserva como «Otro» con su texto.
+const OTRO_PAC = "__otro";
+const LISTAS_PAC = {
+  sexo: ["Femenino", "Masculino", "Intersexual", "No informa"],
+  genero: ["Mujer cisgénero", "Hombre cisgénero", "Mujer trans", "Hombre trans", "No binaria", "No informa"],
+  escolaridad: ["Ninguna", "Preescolar", "Primaria incompleta o en curso", "Primaria completa", "Secundaria incompleta o en curso", "Secundaria completa (bachiller)",
+    "Técnica o tecnológica incompleta o en curso", "Técnica o tecnológica completa", "Universitaria incompleta o en curso", "Universitaria completa",
+    "Especialización", "Maestría", "Doctorado", "No informa"],
+  estadoCivil: ["Soltero/a", "Casado/a", "Unión libre", "Separado/a", "Divorciado/a", "Viudo/a", "No informa"],
+  remite: ["Iniciativa propia", "Familiar o conocido", "Médico o psiquiatra", "EPS", "Colegio o universidad", "Empresa", "Entidad judicial o ICBF", "No informa"]
+};
+// Listas cerradas (sin «Otro»).
+const LISTA_CERRADA = ["sexo"];
+const escPac = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const enLista = (k, v) => (LISTAS_PAC[k] || []).includes(v);
+// Lleva un texto (p. ej., el que propone Claude) a la opción de la lista, si coincide sin mayúsculas ni tildes.
+function valorDeLista(k, v) {
+  const n = s => String(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  return (LISTAS_PAC[k] || []).find(o => n(o) === n(v)) || v;
+}
+// atr: atributo con que la página reconoce el campo (data-pac o data-c); va en el menú y en el texto de «Otro».
+function menuPacHtml(k, valor, atr, id) {
+  const v = String(valor ?? "").trim(), otro = !!v && !enLista(k, v), cerrada = LISTA_CERRADA.includes(k) && !otro;
+  return `<select${id ? ` id="${id}"` : ""} ${atr}="${k}" data-menu-pac><option value="">—</option>${LISTAS_PAC[k].map(o => `<option value="${escPac(o)}"${o === v ? " selected" : ""}>${escPac(o)}</option>`).join("")}${cerrada ? "" : `<option value="${OTRO_PAC}"${otro ? " selected" : ""}>Otro</option>`}</select>`
+    + (cerrada ? "" : `<input type="text" ${atr}="${k}" data-otro-pac placeholder="¿Cuál?" aria-label="¿Cuál?" autocomplete="off" value="${otro ? escPac(v) : ""}"${otro ? "" : " hidden"} style="margin-top:6px">`);
+}
+// Al cambiar el menú: muestra u oculta el texto de «Otro» y devuelve el valor que se guarda.
+function alCambiarMenuPac(sel) {
+  const txt = sel.nextElementSibling?.matches?.("[data-otro-pac]") ? sel.nextElementSibling : null, otro = sel.value === OTRO_PAC;
+  if (txt) { txt.hidden = !otro; if (otro) txt.focus(); else txt.value = ""; }
+  return otro ? (txt ? txt.value : "") : sel.value;
+}
 
 // ---------- Transcripción y propuesta de Claude (solo local) ----------
 // La transcripción la hace Whisper en el equipo («Transcribir sesión.cmd»). Aquí se anonimiza
@@ -11587,7 +11663,10 @@ function iaTerminos() {
   const acud = acudBruto.replace(/\(.*?\)/g, "").split(/[,–—-]/)[0].trim();
   const parAcud = (acudBruto.match(/\(([^)]+)\)/) || acudBruto.match(/[,–—-]\s*([^,]+)$/) || [])[1] || (acud ? iaParentescoDe(acud) : "");
   if (acud) persona(acud, parAcud ? iaEtiqueta(parAcud) : "ACUDIENTE");
-  if (paciente.remite) persona(paciente.remite, "REMITENTE");
+  // «Remitido por» es una opción de la lista (no se oculta: taparía «colegio» o «familiar» en toda la sesión)
+  // o, en datos de antes o con «Otro», un texto que puede llevar un nombre.
+  if (paciente.remite && !enLista("remite", paciente.remite)) persona(paciente.remite, "REMITENTE");
+  if (paciente.remiteNombre) persona(paciente.remiteNombre, "REMITENTE");
   agregar(paciente.aseguradora, "[EPS]");
   agregar(paciente.documento, "[NÚMERO]");
   agregar(paciente.telefono, "[NÚMERO]");
@@ -11709,6 +11788,9 @@ function iaSolicitud() {
     "", "## Receta del informe", "~~~text", RECETAS[seg ? "seguimiento" : "inicial"], "~~~"];
   const rr = resumenRuta();
   l.push("", "## Ruta de entrevista registrada", rr.length ? iaAnonimizar(rr.join("\n")) : "Sin registrar.");
+  l.push("", "## Devoluciones a lo largo de la sesión (indicación, no es texto para la historia)", recogerDevoluciones()
+    ? "Recójalas en el apartado de intervenciones del informe, según la regla 6d."
+    : "En esta sesión el psicólogo no quiere que se recojan: no las incluya en el informe.");
   const na = [...itemsOmitidos(), ...noAbordadas().map(a => `${a.grupo ? GRUPOS[a.grupo].t + ": " : ""}${a.t}`)];
   if (na.length) l.push("", "## Temas que no se abordaron (omitir por completo)",
     "Decisión clínica del psicólogo. No aparecen en nada de lo que se escribe, ni siquiera para decir que faltaron o que no se exploraron, aunque el texto de la sesión los mencione (regla 6b). Prevalece sobre la receta.",
@@ -11826,7 +11908,7 @@ function iaFormulacionTexto() {
 function iaDatosPropuestos() {
   const d = (ia.resp || {}).datos || {}, seg = modo === "seguimiento";
   return [["at", "motivo", seg ? "Foco de la sesión" : "Motivo de consulta"], ...(seg ? [] : [["pac", "escolaridad", "Escolaridad"], ["pac", "ocupacion", "Ocupación"]])]
-    .map(([pref, k, et]) => ({ pref, k, et, v: iaReidentificar(d[k] || "").trim() }))
+    .map(([pref, k, et]) => ({ pref, k, et, v: valorDeLista(k, iaReidentificar(d[k] || "").trim()) }))
     .filter(x => x.v && !String((x.pref === "at" ? atencion : paciente)[x.k] || "").trim());
 }
 function iaUsarDatos(k) {
@@ -12399,9 +12481,9 @@ function iaVolcar(sinScroll) {
 
 const CAMPOS_PAC = [
   ["nombre", "Nombre completo"], ["tipoDoc", "Tipo de documento", ["CC", "TI", "RC", "CE", "PPT", "Pasaporte"]], ["documento", "Número de documento"],
-  ["nacimiento", "Fecha de nacimiento", "date"], ["sexo", "Sexo", ["", "Femenino", "Masculino", "Intersexual", "No informa"]], ["genero", "Identidad de género (si la indica)"],
+  ["nacimiento", "Fecha de nacimiento", "date"], ["sexo", "Sexo"], ["genero", "Identidad de género"],
   ["escolaridad", "Escolaridad"], ["ocupacion", "Ocupación"], ["estadoCivil", "Estado civil"], ["residencia", "Lugar de residencia"],
-  ["telefono", "Teléfono"], ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante (nombre y parentesco)"], ["remite", "Remitido por"]];
+  ["telefono", "Teléfono"], ["aseguradora", "EPS o aseguradora"], ["acudiente", "Acudiente o acompañante (nombre y parentesco)"], ["remite", "Remitido por"], ["remiteNombre", "Nombre de quien remite (opcional)"]];
 const CAMPOS_AT = [["fecha", "Fecha de la atención", "date"], ["modalidad", "Modalidad", ["Presencial", "Virtual"]], ["lugar", "Lugar o escenario"]];
 const hoyISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 let paciente = { tipoDoc: "CC" }, atencion = { fecha: hoyISO(), modalidad: "Presencial" }, pacienteGuardado = null, sesion = 1, atencionId = null, sucio = false;
@@ -12521,6 +12603,7 @@ const obligPac = () => ["nombre", "tipoDoc", "documento", "nacimiento", "sexo", 
 const OBLIG_AT = ["fecha", "modalidad", "motivo"];
 function campoHtml([k, et, tipo], obj, pref) {
   const v = obj[k] ?? "", cl = (pref === "pac" ? obligPac() : OBLIG_AT).includes(k) ? "campo oblig" : "campo";
+  if (pref === "pac" && LISTAS_PAC[k]) return `<div class="${cl}"><label for="pac-${k}">${et}</label>${menuPacHtml(k, v, "data-pac", "pac-" + k)}</div>`;
   if (Array.isArray(tipo)) return `<div class="${cl}"><label for="${pref}-${k}">${et}</label><select id="${pref}-${k}" data-${pref}="${k}">${tipo.map(o => `<option${o === v ? " selected" : ""} value="${esc(o)}">${esc(o || "—")}</option>`).join("")}</select></div>`;
   return `<div class="${cl}"><label for="${pref}-${k}">${et}</label><input type="${tipo || "text"}" id="${pref}-${k}" data-${pref}="${k}" value="${esc(v)}" autocomplete="off"></div>`;
 }
@@ -12538,7 +12621,8 @@ function pintarDatos() {
 }
 $("#datos").addEventListener("input", e => {
   const i = e.target;
-  if (i.dataset.pac) paciente[i.dataset.pac] = i.value;
+  if (i.dataset.menuPac != null) paciente[i.dataset.pac] = alCambiarMenuPac(i);
+  else if (i.dataset.pac) paciente[i.dataset.pac] = i.value;
   if (i.dataset.at) atencion[i.dataset.at] = i.value;
   if (i.dataset.pac === "nacimiento" || i.dataset.at === "fecha") {
     const edad = edadDe(paciente.nacimiento, atencion.fecha);
@@ -12551,7 +12635,7 @@ $("#datos").addEventListener("input", e => {
     }
   }
 });
-$("#datos").addEventListener("change", e => { const i = e.target; if (i.tagName === "SELECT") { if (i.dataset.pac) paciente[i.dataset.pac] = i.value; if (i.dataset.at) atencion[i.dataset.at] = i.value; } pintarFaltantes(); });
+$("#datos").addEventListener("change", e => { const i = e.target; if (i.tagName === "SELECT" && i.dataset.menuPac == null) { if (i.dataset.pac) paciente[i.dataset.pac] = i.value; if (i.dataset.at) atencion[i.dataset.at] = i.value; } pintarFaltantes(); });
 $("#datos").addEventListener("input", () => pintarFaltantes());
 $("#granola").addEventListener("input", () => pintarFaltantes());
 // El acudiente es obligatorio solo en infancia: el asterisco sigue a la población.
@@ -12871,7 +12955,7 @@ function borradorPoner(e) {
   segPrevio = e.segPrevio;
   elegidas.splice(0, elegidas.length, ...e.elegidas.filter(id => H[id]));
   copiar(marcas, e.marcas); copiar(tareasElegidas, e.tareasElegidas); copiar(imp, e.imp);
-  for (const k of ["resp", "det", "chk", "manual"]) copiar(ruta[k], e.ruta[k]);
+  for (const k of ["resp", "det", "chk", "manual", "nota"]) copiar(ruta[k], e.ruta[k] || {});
   copiar(eem, Object.fromEntries(Object.entries(e.eem).map(([k, l]) => [k, new Set(l)])));
   e.eemTocado.forEach(x => eemTocado.add(x)); eemRevisado = e.eemRevisado;
   instAplicados = e.instAplicados; e.acuerdosSesion.forEach(x => acuerdosSesion.add(x)); e.acuerdosPrevios.forEach(x => acuerdosPrevios.add(x));
