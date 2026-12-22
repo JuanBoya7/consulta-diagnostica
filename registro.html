@@ -113,6 +113,7 @@ footer{margin-top:30px;font-size:.82rem;color:var(--ink-faint)}
   body[data-hoja] main{display:none!important}
   body[data-hoja] #hoja{display:block!important}
   body[data-hoja] .hoja .fondo{display:block;width:100%;height:100%;object-fit:cover;object-position:right center;z-index:-1;pointer-events:none}
+  .hoja p,.hoja li,.hoja tr,.hoja table,.hoja .fichas-tarea{break-inside:avoid}
   body[data-hoja] .hoja .fondo.abajo{position:fixed;inset:0;opacity:.75}
   body[data-hoja] .hoja .fondo-p1{display:block;position:absolute;top:0;left:0;right:0;height:230mm;background:#fff;box-shadow:0 36mm 0 0 #fff;z-index:-1;pointer-events:none}
   body[data-hoja] .hoja .fondo.arriba{position:absolute;top:0;left:0;height:135mm;object-position:right top;opacity:.8}
@@ -692,8 +693,8 @@ const Almacen = (() => {
 
 // ---------- PDF de la hoja clínica (común al registro y al portal de descarga) ----------
 // html2pdf dibuja la hoja en un lienzo y lo parte en páginas. Aquí se corrige lo que hace mal:
-// la página desplazada corría el contenido y cortaba el final (la firma), y el redondeo del alto de
-// página acumulaba un desfase. Los fondos ilustrados se pintan aquí: html2canvas no los repite por página.
+// la página desplazada corría el contenido y cortaba el final (la firma), y las hojas se partían a mitad
+// de un renglón o de una tarjeta. Los fondos ilustrados se pintan aquí: html2canvas no los repite por página.
 let html2pdfProm = null;
 const esMovil = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
 function cargarHtml2Pdf() {
@@ -720,6 +721,71 @@ function pintarFondo(x, img, ancho, alto, opacidad, arriba) {
   x.drawImage(img, img.naturalWidth - sw, arriba ? 0 : img.naturalHeight - sh, sw, sh, 0, 0, ancho, alto);
   x.restore();
 }
+// ---------- Reparto en hojas ----------
+// html2pdf corta por altura, aunque quede un renglón o una tarjeta a la mitad. Aquí se miden los bloques
+// que no se deben partir y cada hoja termina antes del primero que no cabe entero.
+// Devuelve los tramos [desde, hasta] en píxeles del contenedor.
+function repartirEnHojas(caja, alto) {
+  const y0 = caja.getBoundingClientRect().top, total = caja.getBoundingClientRect().height;
+  const de = e => { const r = e.getBoundingClientRect(); return [r.top - y0, r.bottom - y0]; };
+  const renglones = [], bloques = [];
+  const entero = e => bloques.push(de(e));
+  const siCabe = (e, parte) => { const [a, b] = de(e); if (b - a <= alto * parte) bloques.push([a, b]); };
+  // Ningún renglón se parte.
+  const textos = document.createTreeWalker(caja, NodeFilter.SHOW_TEXT), rango = document.createRange();
+  while (textos.nextNode()) {
+    if (!textos.currentNode.data.trim()) continue;
+    rango.selectNodeContents(textos.currentNode);
+    for (const r of rango.getClientRects()) if (r.height) renglones.push([r.top - y0, r.bottom - y0]);
+  }
+  caja.querySelectorAll("tr, img, .bandas").forEach(e => { const [a, b] = de(e); if (b > a) renglones.push([a, b]); });
+  // Tarjetas, encabezado y firma van enteros; tablas, listas y cierre, si no ocupan demasiada hoja.
+  caja.querySelectorAll(".h-cab, .inst-t, .firma, .fichas-tarea").forEach(entero);
+  caja.querySelectorAll("table").forEach(e => siCabe(e, .45));
+  caja.querySelectorAll("ul, ol").forEach(e => siCabe(e, .2));
+  caja.querySelectorAll(".cierre-atencion").forEach(e => siCabe(e, .6));
+  // Párrafos enteros; los muy largos se parten dejando al menos tres renglones a cada lado.
+  caja.querySelectorAll("p, li").forEach(e => {
+    const [a, b] = de(e);
+    if (b - a <= alto * .25) bloques.push([a, b]); else bloques.push([a, a + 40], [b - 40, b]);
+  });
+  // Un título va con el comienzo de lo que le sigue, y la firma con lo último que la precede.
+  caja.querySelectorAll("h1, h2, h3").forEach(e => {
+    const sig = e.nextElementSibling; if (!sig) return;
+    const [a, b] = de(sig), primero = sig.matches("ul, ol, table") && b - a > alto * .2 ? de(sig.querySelector("li, tr") || sig)[1] : b;
+    bloques.push([de(e)[0], Math.min(primero, primero - a > alto * .45 ? a + 40 : primero)]);
+  });
+  caja.querySelectorAll(".firma").forEach(e => {
+    let ant = e.previousElementSibling;
+    while (ant && ant.lastElementChild && ant.matches("div:not(.inst-t), ul, ol, table, tbody")) ant = ant.lastElementChild;
+    if (ant) { const [a, b] = de(ant); bloques.push([b - a > alto * .25 ? b - 40 : a, de(e)[1]]); }
+  });
+  const caben = l => l.filter(([a, b]) => b - a <= alto);
+  const todos = caben([...bloques, ...renglones]), minimos = caben(renglones);
+  const forzados = [...caja.querySelectorAll(".salto")].map(e => de(e)[0]);
+  const corteEn = (lista, desde) => {
+    let y = desde + alto;
+    for (let cambio = true; cambio;) {
+      cambio = false;
+      for (const [a, b] of lista) if (a < y - .5 && b > y + .5) { y = a; cambio = true; }
+    }
+    return y;
+  };
+  const tramos = [];
+  for (let y = 0; tramos.length < 500;) {
+    const forzado = forzados.find(f => f > y + 1 && f <= y + alto + 1);
+    if (forzado) { tramos.push([y, forzado]); y = forzado; continue; }
+    if (total - y <= alto + 1) { tramos.push([y, total]); break; }
+    let fin = corteEn(todos, y);
+    if (fin <= y + 1) fin = corteEn(minimos, y);
+    if (fin <= y + 1) fin = y + alto;
+    // El corte cae en el blanco entre lo que queda y lo que pasa a la hoja siguiente.
+    const antes = Math.max(y, ...renglones.filter(r => r[1] <= fin + .5).map(r => r[1]));
+    const corte = fin - Math.min(1.5, Math.max(0, fin - antes) / 2);
+    tramos.push([y, corte]); y = corte;
+  }
+  return tramos;
+}
 async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
   const h2p = await cargarHtml2Pdf();
   const fondos = conFondo ? await Promise.all(["arriba", "abajo"].map(l => cargarFondo(`arte/fondo-${tema}-${l}.webp`))) : [null, null];
@@ -733,13 +799,6 @@ async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
   document.body.appendChild(wrap);
   try {
     await Promise.all([...cont.querySelectorAll("img")].map(i => i.decode().catch(() => {})));
-    // Un título no se queda solo al final de la página: va junto con lo que le sigue, si es corto.
-    for (const t of [...cont.querySelectorAll("h2, h3")].reverse()) {
-      const sig = t.nextElementSibling;
-      if (!sig || sig.offsetHeight > 300) continue;
-      const j = document.createElement("div"); j.className = "junto";
-      t.before(j); j.append(t, sig);
-    }
     // Los celulares limitan el tamaño del lienzo (iPhone: 16,7 millones de píxeles): en historias largas baja la resolución.
     const paginas = Math.ceil(cont.offsetHeight / 950) + cont.querySelectorAll(".atn").length;
     const escala = esMovil() ? Math.min(2, Math.sqrt(16e6 / (726 * 950 * paginas))) : 2;
@@ -749,23 +808,37 @@ async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
       image: { type: "jpeg", quality: 0.96 },
       html2canvas: { scale: escala, useCORS: true, backgroundColor: "#ffffff", logging: false, scrollX: 0, scrollY: 0 },
       jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".junto", ".firma", ".inst-t", ".cierre-atencion", "tr"] }
+      enableLinks: false, pagebreak: { mode: [] } // hojas y enlaces se calculan aquí (repartirEnHojas)
     }).from(cont).toContainer();
-    // Medir mientras el contenedor sigue en la página: en qué hoja empieza cada atención.
+    // Medir mientras el contenedor sigue en la página: hojas, inicio de cada atención y enlaces.
     const caja = await w.get("container"), medida = await w.get("pageSize");
-    const altoPx = medida.inner.px.height, y0 = caja.getBoundingClientRect().top;
-    const primeras = new Set([...caja.querySelectorAll(".atn")].map(a => Math.floor((a.getBoundingClientRect().top - y0 + 2) / altoPx)));
+    const marco = caja.getBoundingClientRect(), y0 = marco.top, altoPx = medida.inner.px.height;
+    const tramos = repartirEnHojas(caja, altoPx), n = tramos.length;
+    const hojaDe = y => Math.max(0, tramos.findIndex(([a, b]) => y >= a - 2 && y < b - 2));
+    const primeras = new Set([...caja.querySelectorAll(".atn")].map(a => hojaDe(a.getBoundingClientRect().top - y0)));
+    const enlaces = [...caja.querySelectorAll("a[href]")].filter(a => /^https?:/i.test(a.getAttribute("href"))).flatMap(a =>
+      [...a.getClientRects()].filter(r => r.width > 1).map(r => ({ url: a.href, x: r.left - marco.left, y: r.top - y0, w: r.width, h: r.height })));
     // Zonas de lectura (filas, tarjetas y citas): ahí el fondo se aclara. Van por filas porque una tabla puede partirse entre hojas.
-    const x0 = caja.getBoundingClientRect().left;
+    const x0 = marco.left;
     const zonas = fondos.some(Boolean) ? [...caja.querySelectorAll("tr, .inst-t, .cita")].map(e => {
       const r = e.getBoundingClientRect();
       return { x: r.left - x0, y: r.top - y0, w: r.width, h: r.height, r: e.matches(".inst-t") ? 9 : 0 };
     }) : [];
     w = w.toCanvas();
     const lienzo = await w.get("canvas");
-    const altoFuente = altoPx * escala, n = Math.max(1, Math.ceil((lienzo.height - 2 * escala) / altoFuente));
-    // html2pdf arma las páginas y los enlaces con un lienzo mínimo en blanco; la imagen de cada hoja,
-    // completa y con el fondo hasta los bordes, se pone encima (los enlaces son anotaciones: no se tapan).
+    // Ajuste fino: cada corte se mueve a la fila en blanco más cercana (hasta 5 px), por si el dibujo difiere de lo medido.
+    const xl = lienzo.getContext("2d"), radio = Math.round(5 * escala);
+    for (let i = 0; i < n - 1; i++) {
+      const c0 = Math.round(tramos[i][1] * escala), ini = Math.max(1, c0 - radio), filas = Math.min(lienzo.height, c0 + radio + 1) - ini;
+      if (filas < 2) continue;
+      const d = xl.getImageData(0, ini, lienzo.width, filas).data, ancho = lienzo.width * 4;
+      const blanca = f => { for (let p = f * ancho, q = p + ancho; p < q; p += 4) if (d[p] < 250 || d[p + 1] < 250 || d[p + 2] < 250) return false; return true; };
+      let mejor = null;
+      for (let f = 1; f < filas; f++) if (blanca(f - 1) && blanca(f) && (mejor === null || Math.abs(ini + f - c0) < Math.abs(mejor - c0))) mejor = ini + f;
+      if (mejor !== null) tramos[i][1] = tramos[i + 1][0] = mejor / escala;
+    }
+    // html2pdf arma las páginas con un lienzo mínimo en blanco; la imagen de cada hoja,
+    // completa y con el fondo hasta los bordes, se pone encima.
     const blanco = document.createElement("canvas"); blanco.width = 40; blanco.height = Math.floor(40 * medida.inner.ratio) * n;
     const xb = blanco.getContext("2d"); xb.fillStyle = "#fff"; xb.fillRect(0, 0, 40, blanco.height);
     w = w.set({ canvas: blanco }).toPdf();
@@ -775,18 +848,18 @@ async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
     const c = document.createElement("canvas"); c.width = Math.round(pw * k); c.height = Math.round(ph * k);
     const x = c.getContext("2d");
     const [opArriba, opAbajo] = FONDO_OPACIDAD[tema] || FONDO_OPACIDAD.adultos;
-    const mx = 12 * k, my = 12 * k, altoUtil = medida.inner.height * k;
+    const mx = 12 * k, my = 12 * k, mm = medida.inner.width / marco.width; // milímetros por píxel del contenedor
     for (let i = 0; i < n; i++) {
-      const primera = primeras.has(i), img = fondos[primera ? 0 : 1];
+      const [desde, hasta] = tramos[i], primera = primeras.has(i), img = fondos[primera ? 0 : 1];
       x.globalCompositeOperation = "source-over";
       x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
       if (img) {
         pintarFondo(x, img, c.width, primera ? Math.round(152 * k) : c.height, primera ? opArriba : opAbajo, primera);
         x.fillStyle = "rgba(255,255,255,.8)";
         for (const z of zonas) {
-          const a = Math.max(z.y, i * altoPx), b = Math.min(z.y + z.h, (i + 1) * altoPx);
+          const a = Math.max(z.y, desde), b = Math.min(z.y + z.h, hasta);
           if (b <= a) continue;
-          const caj = [mx + z.x * escala, my + (a - i * altoPx) * escala, z.w * escala, (b - a) * escala];
+          const caj = [mx + z.x * escala, my + (a - desde) * escala, z.w * escala, (b - a) * escala];
           x.beginPath();
           if (z.r && x.roundRect) x.roundRect(...caj, z.r * escala); else x.rect(...caj);
           x.fill();
@@ -796,11 +869,12 @@ async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
         v.addColorStop(0, "rgba(255,255,255,0)"); v.addColorStop(1, "rgba(255,255,255,.6)");
         x.fillStyle = v; x.fillRect(0, (ph - 22) * k, c.width, 22 * k);
       }
-      const alto = Math.min(altoFuente, lienzo.height - i * altoFuente);
+      const arriba = Math.round(desde * escala), alto = Math.min(Math.round(hasta * escala), lienzo.height) - arriba;
       x.globalCompositeOperation = "multiply"; // el blanco del contenido deja ver el fondo; el texto queda intacto
-      x.drawImage(lienzo, 0, i * altoFuente, lienzo.width, alto, mx, my, lienzo.width, alto * altoUtil / altoFuente);
+      x.drawImage(lienzo, 0, arriba, lienzo.width, alto, mx, my, lienzo.width, alto);
       pdf.setPage(i + 1);
       pdf.addImage(c.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, pw, ph);
+      for (const e of enlaces) if (e.y + e.h / 2 >= desde && e.y + e.h / 2 < hasta) pdf.link(12 + e.x * mm, 12 + (e.y - desde) * mm, e.w * mm, e.h * mm, { url: e.url });
       pdf.setDrawColor(170, 188, 190); pdf.setLineWidth(0.2);
       pdf.line(12, ph - 12, pw - 12, ph - 12);
       pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(70, 86, 92);
