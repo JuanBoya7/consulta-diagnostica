@@ -449,7 +449,7 @@ body.en-sesion .marco{display:none}
       <div class="campo"><label for="ia-ocultar">Otros nombres o lugares a ocultar (uno por línea; opcional «Patricia = hermana»)</label><textarea id="ia-ocultar" rows="3" style="min-height:70px"></textarea></div>
       <div id="ia-candidatos"></div>
       <div class="campo"><label for="ia-anon">Texto que se enviará</label><textarea id="ia-anon"></textarea></div>
-      <div class="ia-botones"><button type="button" class="sec" id="ia-anonimizar">Volver a anonimizar</button><select id="ia-modelo" class="ia-modelo" hidden title="Modelo y nivel de exigencia"><optgroup label="Sonnet (más rápido)"><option value="sonnet|low">Sonnet · bajo</option><option value="sonnet|medium" selected>Sonnet · medio</option><option value="sonnet|high">Sonnet · alto</option><option value="sonnet|xhigh">Sonnet · muy alto</option><option value="sonnet|max">Sonnet · máximo</option></optgroup><optgroup label="Opus (más profundo, más lento)"><option value="opus|low">Opus · bajo</option><option value="opus|medium">Opus · medio</option><option value="opus|high">Opus · alto</option><option value="opus|xhigh">Opus · muy alto</option><option value="opus|max">Opus · máximo</option></optgroup></select><label id="ia-bib-wrap" hidden style="display:inline-flex;align-items:center;gap:5px;font-size:.86rem;color:var(--ink-soft);cursor:pointer" title="Actívelo solo si el caso requiere consultar libros de su biblioteca (tarda más)"><input type="checkbox" id="ia-bib"> Con biblioteca</label><button type="button" class="prim" id="ia-enviar" hidden>Enviar a Claude</button><button type="button" class="prim" id="ia-guardar">Guardar solicitud</button></div>
+      <div class="ia-botones"><button type="button" class="sec" id="ia-anonimizar">Volver a anonimizar</button><select id="ia-modelo" class="ia-modelo" hidden title="Modelo y nivel de exigencia"><optgroup label="Sonnet (más rápido)"><option value="sonnet|low">Sonnet 5.6 · bajo</option><option value="sonnet|medium" selected>Sonnet 5.6 · medio</option><option value="sonnet|high">Sonnet 5.6 · alto</option><option value="sonnet|xhigh">Sonnet 5.6 · muy alto</option><option value="sonnet|max">Sonnet 5.6 · máximo</option></optgroup><optgroup label="Opus (más profundo, más lento)"><option value="opus|low">Opus 5.6 · bajo</option><option value="opus|medium">Opus 5.6 · medio</option><option value="opus|high">Opus 5.6 · alto</option><option value="opus|xhigh">Opus 5.6 · muy alto</option><option value="opus|max">Opus 5.6 · máximo</option></optgroup></select><label id="ia-bib-wrap" hidden style="display:inline-flex;align-items:center;gap:5px;font-size:.86rem;color:var(--ink-soft);cursor:pointer" title="Actívelo solo si el caso requiere consultar libros de su biblioteca (tarda más)"><input type="checkbox" id="ia-bib"> Con biblioteca</label><button type="button" class="prim" id="ia-enviar" hidden>Enviar a Claude</button><button type="button" class="prim" id="ia-guardar">Guardar solicitud</button></div>
       <div id="ia-espera" hidden></div>
       <div id="ia-propuesta"></div>
     </div>
@@ -11677,7 +11677,7 @@ $("#ia-propuesta").addEventListener("click", e => {
     if (d.value.trim() && !confirm("La formulación del caso ya tiene texto. ¿Reemplazarla?")) return;
     d.value = iaFormulacionTexto(); d.dispatchEvent(new Event("input", { bubbles: true }));
     mensaje("Formulación copiada a «Formulación del caso».");
-    $("#s-formulacion").scrollIntoView({ behavior: "smooth", block: "start" });
+    irA("s-formulacion", "entrevista");
   } else if (b.dataset.iaPlan != null) {
     // El bloque «Plan de intervención» lleva solo el plan; la formulación viaja aparte en el
     // documento del plan (iaPlanDoc.formulacion) y sale en su propia sección en el registro.
@@ -11692,7 +11692,7 @@ $("#ia-propuesta").addEventListener("click", e => {
     ia.planUsado = { enfoque: p.enfoque, base: p.base || [], referencias: p.referencias || [] };
     iaPlanDoc = iaDocDePlan(p); iaPintarPlanDoc();
     mensaje("Plan copiado a «Plan de intervención»; tus acuerdos en vivo quedaron marcados en las recomendaciones.");
-    if (!ia.enEspera) $("#s-plan").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!ia.enEspera) irA("s-plan", "entrevista");
   }
 });
 
@@ -11814,7 +11814,7 @@ $("#ia-espera")?.addEventListener("click", e => {
     return;
   }
   if (e.target.closest("[data-vivo-ir]")) {
-    $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
+    irA("s-granola", "entrevista");
     return;
   }
   if (e.target.closest("[data-vivo-cerrar]")) {
@@ -11938,8 +11938,12 @@ async function iaApi(ruta, cuerpo) {
 }
 function iaEstado(t) { $("#ia-estado").textContent = t; }
 async function iaSeguir(tid) {
-  for (;;) {
-    const t = await fetch(IA_API + "/api/trabajo?id=" + encodeURIComponent(tid)).then(r => r.json());
+  for (let fallos = 0; ;) {
+    let t;
+    // Un corte breve no pierde el trabajo: sigue en el servidor y se vuelve a preguntar.
+    try { t = await fetch(IA_API + "/api/trabajo?id=" + encodeURIComponent(tid)).then(r => r.json()); fallos = 0; }
+    catch (e) { if (++fallos > 5) throw e; await iaEsperar(2000); continue; }
+    if (!t.estado) throw new Error("el servidor se reinició y perdió el trabajo; vuelva a intentarlo");
     iaEstado(t.mensaje + (t.avance != null ? ` ${Math.round(t.avance)} %` : ""));
     if (t.estado === "listo") return t.resultado;
     if (t.estado === "error") throw new Error(t.mensaje);
@@ -11966,7 +11970,7 @@ async function iaTranscribir() {
     if (!r.texto.trim()) { iaEstado("No se reconoció habla en el audio. Revise el micrófono elegido en el navegador."); return; }
     $("#ia-trans").value = r.texto; ia.editado = false; iaRehacer();
     iaEstado("Transcripción lista y anonimizada. Revise el texto y envíelo a Claude.");
-    $("#ia-anon").scrollIntoView({ behavior: "smooth", block: "center" });
+    irA("ia-anon", "entrevista");
   } catch (e) { iaEstado("No se pudo transcribir (el audio se conserva hasta que la transcripción termine bien): " + e.message); }
 }
 // Mientras se transcribe en vivo: hasta qué minuto va el texto.
@@ -11978,6 +11982,18 @@ async function iaParcial() {
     iaEstado(s ? `Transcribiendo en vivo · texto hasta ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}. El audio es temporal y se borra al terminar.` : "Transcribiendo en vivo. El audio es temporal y se borra al terminar.");
   } catch {}
 }
+// Un fragmento que falla se reintenta hasta un minuto (el servidor pudo reiniciarse); los siguientes esperan
+// en orden. Va numerado para que el servidor no guarde dos veces el mismo.
+async function iaEnviarFragmento(s, n, datos) {
+  for (let i = ia.cortado ? 19 : 0; ; i++) {
+    try { await iaApi(`/api/fragmento?sesion=${encodeURIComponent(s)}&ext=webm&n=${n}`, datos); ia.cortado = false; return; }
+    catch (err) {
+      iaEstado("Problema al enviar el audio, reintentando: " + err.message);
+      if (i >= 19) { ia.cortado = true; iaEstado("Se perdió un tramo de audio: el servidor de este equipo no responde. Ábralo de nuevo con «Abrir consulta»."); return; }
+      await iaEsperar(3000);
+    }
+  }
+}
 async function iaIniciarGrabacion() {
   try {
     ia.flujo = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
@@ -11985,12 +12001,11 @@ async function iaIniciarGrabacion() {
   try { ia.sesion = (await iaApi("/api/sesion")).sesion; } catch (e) { iaEstado("El servidor no respondió: " + e.message); ia.flujo.getTracks().forEach(t => t.stop()); return; }
   const tipo = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
   ia.rec = new MediaRecorder(ia.flujo, { ...(tipo ? { mimeType: tipo } : {}), audioBitsPerSecond: 64000 });
-  ia.cola = Promise.resolve(); ia.acumulado = 0; ia.inicio = Date.now();
+  ia.cola = Promise.resolve(); ia.fragmentos = 0; ia.cortado = false; ia.acumulado = 0; ia.inicio = Date.now();
   ia.rec.ondataavailable = e => {
     if (!e.data.size) return;
-    const s = ia.sesion;
-    ia.cola = ia.cola.then(() => iaApi(`/api/fragmento?sesion=${encodeURIComponent(s)}&ext=webm`, e.data))
-      .catch(err => iaEstado("Problema al enviar el audio: " + err.message));
+    const s = ia.sesion, n = ++ia.fragmentos;
+    ia.cola = ia.cola.then(() => iaEnviarFragmento(s, n, e.data));
   };
   ia.rec.onstop = async () => {
     ia.flujo.getTracks().forEach(t => t.stop());
@@ -12088,7 +12103,8 @@ $("#ia-modelo").addEventListener("change", e => { try { localStorage.setItem("ia
 if ($("#ia-bib")) $("#ia-bib").addEventListener("change", e => { try { localStorage.setItem("ia-bib", e.target.checked ? "1" : "0"); } catch {} });
 function iaNombreModelo(r) {
   const m = String(r.modelo || ""), nivel = { low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo" }[r.esfuerzo];
-  return (/opus/i.test(m) ? "Opus" : /sonnet/i.test(m) ? "Sonnet" : m || "Claude") + (nivel ? " · " + nivel : "");
+  const v = (m.match(/(?:opus|sonnet)-(\d+)-(\d+)/i) || []).slice(1).join(".");
+  return (/opus/i.test(m) ? "Opus" : /sonnet/i.test(m) ? "Sonnet" : m || "Claude") + (v ? " " + v : "") + (nivel ? " · " + nivel : "");
 }
 
 // Al llegar la propuesta, cada parte pasa a su campo editable (solo si está vacío), para revisar y
@@ -12111,7 +12127,7 @@ function iaVolcar(sinScroll) {
     iaSincronizarAcuerdosVivo();
   }
   mensaje("La propuesta quedó en los campos: revise y edite antes de guardar.");
-  if (!sinScroll) $("#s-granola").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!sinScroll) irA("s-granola", "entrevista");
 }
 
 const CAMPOS_PAC = [
@@ -12286,7 +12302,9 @@ function requeridos() {
   if (modo === "inicial") for (const [k, et] of CAMPOS_PAC) if (obligPac().includes(k)) r.push([et, "pac-" + k, lleno(paciente[k])]);
   for (const [k, et] of [...CAMPOS_AT, ["motivo", modo === "seguimiento" ? "Foco de la sesión" : "Motivo de consulta"]]) if (OBLIG_AT.includes(k)) r.push([et, "at-" + k, lleno(atencion[k])]);
   for (const a of rutaActual().filter(b => b.fijo || b.obligatorio).flatMap(b => areasDe(b))) r.push([a.t, "area-" + a.id, !!ruta.resp[a.id]]);
-  for (const d of EXAMEN) if (d.ops) r.push(["Examen mental: " + d.t.toLowerCase(), "eem-" + d.id, !!(eem[d.id] && eem[d.id].size)]);
+  // Lo que la ruta ya registró en un dominio (derivadas) también lo completa, igual que en textoExamen().
+  const der = derivadas();
+  for (const d of EXAMEN) if (d.ops) r.push(["Examen mental: " + d.t.toLowerCase(), "eem-" + d.id, !!((eem[d.id] && eem[d.id].size) || (der[d.id] || []).length)]);
   r.push(["Informe de la sesión", "granola", lleno($("#granola").value)]);
   r.push(["Impresión diagnóstica", "s-impresion", elegidas.some(id => (imp.estado[id] || "presuntiva") !== "descartada")]);
   return r;
