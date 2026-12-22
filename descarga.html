@@ -308,12 +308,12 @@ function cargarHtml2Pdf() {
 // Opacidad de cada fondo, la misma de la hoja impresa.
 const FONDO_OPACIDAD = { adultos: [.8, .75], infancia: [1, .9], adolescentes: [.62, .62] };
 const cargarFondo = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
-// Pinta el fondo (lado derecho, sin deformar) multiplicado sobre la página: el texto queda intacto.
-function pintarFondo(x, img, y, ancho, alto, opacidad, arriba) {
+// Pinta el fondo de borde a borde (lado derecho, sin deformar).
+function pintarFondo(x, img, ancho, alto, opacidad, arriba) {
   const k = Math.max(ancho / img.naturalWidth, alto / img.naturalHeight), sw = ancho / k, sh = alto / k;
   x.save();
-  x.globalCompositeOperation = "multiply"; x.globalAlpha = opacidad;
-  x.drawImage(img, img.naturalWidth - sw, arriba ? 0 : (img.naturalHeight - sh) / 2, sw, sh, 0, y, ancho, alto);
+  x.globalAlpha = opacidad;
+  x.drawImage(img, img.naturalWidth - sw, arriba ? 0 : img.naturalHeight - sh, sw, sh, 0, 0, ancho, alto);
   x.restore();
 }
 async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
@@ -351,32 +351,59 @@ async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
     const caja = await w.get("container"), medida = await w.get("pageSize");
     const altoPx = medida.inner.px.height, y0 = caja.getBoundingClientRect().top;
     const primeras = new Set([...caja.querySelectorAll(".atn")].map(a => Math.floor((a.getBoundingClientRect().top - y0 + 2) / altoPx)));
+    // Zonas de lectura (filas, tarjetas y citas): ahí el fondo se aclara. Van por filas porque una tabla puede partirse entre hojas.
+    const x0 = caja.getBoundingClientRect().left;
+    const zonas = fondos.some(Boolean) ? [...caja.querySelectorAll("tr, .inst-t, .cita")].map(e => {
+      const r = e.getBoundingClientRect();
+      return { x: r.left - x0, y: r.top - y0, w: r.width, h: r.height, r: e.matches(".inst-t") ? 9 : 0 };
+    }) : [];
     w = w.toCanvas();
     const lienzo = await w.get("canvas");
-    const W = lienzo.width, H = Math.floor(W * medida.inner.ratio), altoFuente = altoPx * escala;
-    const n = Math.max(1, Math.ceil((lienzo.height - 2 * escala) / altoFuente));
-    const c = document.createElement("canvas"); c.width = W; c.height = H * n;
-    const x = c.getContext("2d");
-    x.fillStyle = "#fff"; x.fillRect(0, 0, W, c.height);
-    const [opArriba, opAbajo] = FONDO_OPACIDAD[tema] || FONDO_OPACIDAD.adultos;
-    for (let i = 0; i < n; i++) {
-      const alto = Math.min(altoFuente, lienzo.height - i * altoFuente);
-      x.drawImage(lienzo, 0, i * altoFuente, W, alto, 0, i * H, W, alto * H / altoFuente);
-      if (primeras.has(i)) { if (fondos[0]) pintarFondo(x, fondos[0], i * H, W, Math.round(W * 135 / medida.inner.width), opArriba, true); }
-      else if (fondos[1]) pintarFondo(x, fondos[1], i * H, W, H, opAbajo, false);
-    }
-    lienzo.width = lienzo.height = 0; // libera memoria en el celular
-    w = w.set({ canvas: c }).toPdf(); // los enlaces los pone html2pdf (enableLinks); no anotarlos a mano
+    const altoFuente = altoPx * escala, n = Math.max(1, Math.ceil((lienzo.height - 2 * escala) / altoFuente));
+    // html2pdf arma las páginas y los enlaces con un lienzo mínimo en blanco; la imagen de cada hoja,
+    // completa y con el fondo hasta los bordes, se pone encima (los enlaces son anotaciones: no se tapan).
+    const blanco = document.createElement("canvas"); blanco.width = 40; blanco.height = Math.floor(40 * medida.inner.ratio) * n;
+    const xb = blanco.getContext("2d"); xb.fillStyle = "#fff"; xb.fillRect(0, 0, 40, blanco.height);
+    w = w.set({ canvas: blanco }).toPdf();
     const pdf = await w.get("pdf");
-    const total = pdf.internal.getNumberOfPages(), pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
-    for (let i = 1; i <= total; i++) {
-      pdf.setPage(i);
-      pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+    const k = lienzo.width / medida.inner.width; // píxeles por milímetro
+    const c = document.createElement("canvas"); c.width = Math.round(pw * k); c.height = Math.round(ph * k);
+    const x = c.getContext("2d");
+    const [opArriba, opAbajo] = FONDO_OPACIDAD[tema] || FONDO_OPACIDAD.adultos;
+    const mx = 12 * k, my = 12 * k, altoUtil = medida.inner.height * k;
+    for (let i = 0; i < n; i++) {
+      const primera = primeras.has(i), img = fondos[primera ? 0 : 1];
+      x.globalCompositeOperation = "source-over";
+      x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+      if (img) {
+        pintarFondo(x, img, c.width, primera ? Math.round(152 * k) : c.height, primera ? opArriba : opAbajo, primera);
+        x.fillStyle = "rgba(255,255,255,.8)";
+        for (const z of zonas) {
+          const a = Math.max(z.y, i * altoPx), b = Math.min(z.y + z.h, (i + 1) * altoPx);
+          if (b <= a) continue;
+          const caj = [mx + z.x * escala, my + (a - i * altoPx) * escala, z.w * escala, (b - a) * escala];
+          x.beginPath();
+          if (z.r && x.roundRect) x.roundRect(...caj, z.r * escala); else x.rect(...caj);
+          x.fill();
+        }
+        // El pie se lee sobre el dibujo: velo que entra poco a poco.
+        const v = x.createLinearGradient(0, (ph - 22) * k, 0, (ph - 11) * k);
+        v.addColorStop(0, "rgba(255,255,255,0)"); v.addColorStop(1, "rgba(255,255,255,.6)");
+        x.fillStyle = v; x.fillRect(0, (ph - 22) * k, c.width, 22 * k);
+      }
+      const alto = Math.min(altoFuente, lienzo.height - i * altoFuente);
+      x.globalCompositeOperation = "multiply"; // el blanco del contenido deja ver el fondo; el texto queda intacto
+      x.drawImage(lienzo, 0, i * altoFuente, lienzo.width, alto, mx, my, lienzo.width, alto * altoUtil / altoFuente);
+      pdf.setPage(i + 1);
+      pdf.addImage(c.toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, pw, ph);
+      pdf.setDrawColor(170, 188, 190); pdf.setLineWidth(0.2);
       pdf.line(12, ph - 12, pw - 12, ph - 12);
-      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(125, 140, 145);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(70, 86, 92);
       pdf.text(pie, 12, ph - 8.5);
-      pdf.text(`${i} / ${total}`, pw - 12, ph - 8.5, { align: "right" });
+      pdf.text(`${i + 1} / ${n}`, pw - 12, ph - 8.5, { align: "right" });
     }
+    lienzo.width = lienzo.height = c.width = c.height = 0; // libera memoria en el celular
     return new File([pdf.output("blob")], nombre, { type: "application/pdf" });
   } finally {
     wrap.remove();
