@@ -251,6 +251,25 @@ body.en-sesion .marco{display:none}
 .vs-det .lbl{width:100%;font-size:.82rem;color:var(--ink-faint)}
 .vs-chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:.92rem;text-align:left;color:var(--ink)}
 .vs-chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.vs-fila{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:10px;border-bottom:1px solid var(--border)}
+.vs-fila:last-child{border-bottom:0}
+.vs-fila.sig{background:var(--surface);border-radius:10px}
+.vs-fila .tema b{display:block;font-size:1.05rem}
+.vs-fila .tema small{color:var(--ink-faint);font-size:.84rem}
+.vs-fila .ops{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.vs-fila .ops button{border:2px solid var(--border);background:#fff;border-radius:10px;padding:8px 11px;font-size:.92rem;font-weight:600;color:var(--ink)}
+.vs-fila .ops kbd{font:.7rem system-ui;color:var(--ink-faint);margin-left:6px}
+.vs-fila .ops button[aria-pressed=true]{border-color:var(--ink-soft);background:var(--surface-alt)}
+.vs-fila .ops button[aria-pressed=true][data-vs-r=P]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-dark)}
+.vs-fila .ops button[aria-pressed=true][data-vs-r=D]{border-color:var(--ambar);background:var(--ambar-soft);color:#7a4a17}
+.vs-fila .vs-det{grid-column:1/-1;margin-top:6px}
+.g-resto{margin-top:12px}
+.grupo-a .area{border:0;border-top:1px solid var(--border);border-radius:0;margin:0;padding:9px 0;background:none}
+.punto.r-N{background:var(--ink-soft);border-color:var(--ink-soft)}
+.grupo-a .a-q{margin-bottom:6px}
+.grupo-a .area .a-q{font-size:.9rem;margin:0}
+.resp button[aria-pressed=true][data-r=N]{background:var(--ink-soft);color:#fff}
+@media (max-width:760px){.vs-fila{grid-template-columns:1fr}.vs-fila .ops{justify-content:flex-start}}
 .vs-lista{list-style:none;margin:0;padding:0}
 .vs-lista button{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border-radius:0;padding:11px 4px;font-size:1.15rem;border-bottom:1px solid var(--border);color:var(--ink)}
 .vs-lista li:last-child button{border-bottom:0}
@@ -8913,6 +8932,7 @@ const ESPECIFICADORES = {
      ops           respuestas propias en lugar de Presente / Dudoso / Ausente: [[código, texto]];
                    «P» y «D» abren los detalles, como siempre
      q / qInf      pregunta (qInf: a cuidadores o al niño, si cambia)
+     grupo         clave de GRUPOS: las áreas seguidas del mismo grupo van juntas, una fila cada una
      pob           "adultos" | "infancia" (por defecto, ambas)
      sug           hipótesis que sugiere un Presente o un Dudoso (ids de hipotesis.js)
      alerta        aviso que aparece con Presente o Dudoso
@@ -8939,6 +8959,15 @@ const ESPECIFICADORES = {
    RUTA_SEG: la ruta de una sesión de seguimiento (más corta: apertura, riesgo, evolución,
    cierre). Reutiliza el bloque de riesgo de la consulta inicial. */
 const CATEGORIAS = [["emocional", "Emocional"], ["cognitiva", "Cognitiva y perceptiva"], ["conductual", "Conductual"], ["fisica", "Física"], ["relacional", "Relacional y del desarrollo"]];
+// Respuestas de cada tema de la situación de vida.
+const OPS_SIT = [["P", "Con dificultad"], ["D", "Dudoso"], ["A", "Sin dificultad"]];
+
+// Áreas que se muestran juntas, en una sola tarjeta con una fila por área (campo «grupo»).
+const GRUPOS = {
+  situacion: { t: "Situación de vida", q: "¿Cómo está en cada uno de estos temas?", qInf: "¿Cómo están la familia y el niño en cada uno de estos temas?",
+    resto: "Lo demás, sin dificultad" }
+};
+
 const RUTA = [
   { id: "encuadre", t: "Encuadre", tipo: "check", items: [
     { id: "consent", t: "Consentimiento informado (y para grabar, si se graba la sesión)" },
@@ -9241,24 +9270,42 @@ const RUTA = [
       sug: ["sexual", "genero", "parafilico"] }] },
 
   { id: "contexto", t: "Contexto, funcionamiento y recursos", tipo: "filtro", areas: [
-    { id: "situacion", t: "Situación de vida",
-      q: "¿Cómo está su situación: pareja y familia, trabajo o estudio, vivienda, dinero, problemas legales, migración?",
-      qInf: "¿Cómo está la familia: separación, conflictos entre los adultos, dinero, vivienda, migración, colegio?",
+    // Situación de vida: una fila con su propia respuesta por tema (pedido del docente, 2026-12-22).
+    { id: "sit-pareja", grupo: "situacion", t: "Pareja", pob: "adultos", ops: [...OPS_SIT, ["N", "No tiene pareja"]], q: "¿Cómo están las cosas con su pareja?",
       det: [
-        { t: "Conflictos de pareja", pob: "adultos", sug: ["z-pareja"] },
+        { t: "Conflictos de pareja", sug: ["z-pareja"] },
+        { t: "Separación o divorcio", sug: ["z-separacion"] }] },
+    { id: "sit-familia", grupo: "situacion", t: "Familia", ops: OPS_SIT, q: "¿Cómo están las cosas en la familia?",
+      det: [
+        { t: "Conflictos con familiares", pob: "adultos" },
         { t: "Separación o divorcio en la familia", sug: ["z-separacion"] },
         { t: "Conflicto entre los padres que afecta al niño", pob: "infancia", sug: ["z-conflicto-parental"] },
         { t: "Relación difícil entre padres e hijo", pob: "infancia", sug: ["z-padres"] },
-        { t: "Desempleo o desgaste laboral", pob: "adultos", sug: ["z-empleo"] },
-        { t: "Problemas en el colegio o la universidad", sug: ["z-escolar"] },
+        { t: "Cuida a un familiar dependiente", pob: "adultos", sug: ["z-cuidador"] }] },
+    { id: "sit-trabajo", grupo: "situacion", t: "Trabajo o estudio", pob: "adultos", ops: OPS_SIT, q: "¿Cómo va en el trabajo o el estudio?",
+      det: [
+        { t: "Desempleo o desgaste laboral", sug: ["z-empleo"] },
+        { t: "Problemas en el colegio o la universidad", sug: ["z-escolar"] }] },
+    { id: "sit-colegio", grupo: "situacion", t: "Colegio", pob: "infancia", ops: OPS_SIT, q: "¿Cómo va en el colegio?",
+      det: [
+        { t: "Problemas en el colegio", sug: ["z-escolar"] }] },
+    { id: "sit-vivienda", grupo: "situacion", t: "Vivienda y convivencia", ops: OPS_SIT, q: "¿Dónde y con quién vive?",
+      det: [
         { t: "Sin vivienda o vivienda insegura", sug: ["z-vivienda"] },
-        { t: "Ingresos insuficientes", sug: ["z-pobreza"] },
+        { t: "Vive sin compañía y eso le afecta", pob: "adultos", sug: ["z-solo"] }] },
+    { id: "sit-dinero", grupo: "situacion", t: "Dinero", ops: OPS_SIT, q: "¿Alcanza el dinero para lo necesario?",
+      det: [
+        { t: "Ingresos insuficientes", sug: ["z-pobreza"] }] },
+    { id: "sit-legal", grupo: "situacion", t: "Asuntos legales", ops: OPS_SIT, q: "¿Hay algún problema legal?",
+      det: [
+        { t: "Problemas legales", sug: ["z-legal"] }] },
+    { id: "sit-migracion", grupo: "situacion", t: "Migración y entorno", ops: OPS_SIT, q: "¿Ha cambiado de ciudad o de país? ¿Cómo se ha sentido en el lugar donde vive?",
+      det: [
         { t: "Migración o dificultad para adaptarse", sug: ["z-aculturacion"] },
-        { t: "Discriminación", sug: ["z-discriminacion"] },
-        { t: "Cuida a un familiar dependiente", pob: "adultos", sug: ["z-cuidador"] },
-        { t: "Vive sin compañía y eso le afecta", pob: "adultos", sug: ["z-solo"] },
+        { t: "Discriminación", sug: ["z-discriminacion"] }] },
+    { id: "sit-cambios", grupo: "situacion", t: "Cambios de etapa o de salud", ops: OPS_SIT, q: "¿Ha tenido cambios importantes de etapa o de salud?",
+      det: [
         { t: "Transición vital (jubilación, nacimiento, salida de casa)", sug: ["z-fase"] },
-        { t: "Problemas legales", sug: ["z-legal"] },
         { t: "No sigue el tratamiento médico indicado", pob: "adultos", sug: ["z-adherencia"] }] },
     { id: "funcionamiento", t: "Funcionamiento",
       q: "¿Cuánto le afecta todo esto en el trabajo o el estudio, en la casa y en sus relaciones?",
@@ -9939,6 +9986,23 @@ function areaHtml(a) {
   }
   return html + "</div>";
 }
+// Áreas de un mismo grupo (GRUPOS de ruta.js): una caja con una fila por área.
+function porGrupos(areas) {
+  const out = [];
+  for (const a of areas) {
+    const u = out[out.length - 1];
+    if (a.grupo && u && u.g === a.grupo) u.areas.push(a); else out.push(a.grupo ? { g: a.grupo, areas: [a] } : { a });
+  }
+  return out;
+}
+const estadoGrupo = as => ["P", "D", "A", "N"].find(x => as.some(a => ruta.resp[a.id] === x)) || "";
+const preguntaGrupo = g => (pob() === "infancia" && GRUPOS[g].qInf) || GRUPOS[g].q;
+function grupoResto(g) { for (const a of areasVisibles()) if (a.grupo === g && !ruta.resp[a.id]) ruta.resp[a.id] = "A"; }
+const restoHtml = (g, as) => as.some(a => !ruta.resp[a.id]) ? `<button type="button" class="sec g-resto" data-g-resto="${g}">${esc(GRUPOS[g].resto)}</button>` : "";
+function grupoHtml({ g, areas }) {
+  const e = estadoGrupo(areas);
+  return `<div class="area grupo-a${e ? " r-" + e : ""}" id="g-${g}"><div class="a-t">${esc(GRUPOS[g].t)}</div><div class="a-q">${esc(preguntaGrupo(g))}</div>${areas.map(areaHtml).join("")}${restoHtml(g, areas)}</div>`;
+}
 function pintarRuta() {
   let html = "";
   const ab = desplegadas();
@@ -9951,7 +10015,7 @@ function pintarRuta() {
       html += `<div class="bloque${b.fijo ? " riesgo" : ""}" id="b-${b.id}"><h3${b.fijo || b.obligatorio ? ' class="oblig"' : ""}><span>${esc(b.t)}</span> <span class="cuenta">${areas.length ? `${n} de ${areas.length} exploradas` : ""}</span></h3>`;
       // En pantallas anchas los globos van en el lateral izquierdo; aquí, solo en las angostas.
       if (b.aDemanda) html += globosHtml(b, ab, "globos en-bloque");
-      html += areas.map(areaHtml).join("");
+      html += porGrupos(areas).map(x => x.g ? grupoHtml(x) : areaHtml(x.a)).join("");
       html += "</div>";
     }
   }
@@ -10001,7 +10065,8 @@ function pintarLaterales() {
   for (const b of rutaActual()) {
     const extra = b.tipo === "check" ? `${b.items.filter(visible).filter(it => ruta.chk[it.id]).length}/${b.items.filter(visible).length}` : "";
     h += item("b-" + b.id, b.t, "entrevista", false, null, extra);
-    if (b.tipo === "filtro") for (const a of areasDe(b, ab)) {
+    if (b.tipo === "filtro") for (const { g, a, areas } of porGrupos(areasDe(b, ab))) {
+      if (g) { h += item("g-" + g, GRUPOS[g].t, "entrevista", true, estadoGrupo(areas) ? "r-" + estadoGrupo(areas) : "vacio", `${areas.filter(x => ruta.resp[x.id]).length}/${areas.length}`); continue; }
       const r = ruta.resp[a.id];
       h += item("area-" + a.id, a.t, "entrevista", true, r ? (b.fijo && r === "P" ? "rojo" : "r-" + r) : "vacio");
     }
@@ -10038,6 +10103,7 @@ function actualizarRuta() {
   window.scrollTo(0, y);
 }
 $("#ruta").addEventListener("click", e => {
+  const gr = e.target.closest("[data-g-resto]"); if (gr) { grupoResto(gr.dataset.gResto); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
   const b = e.target.closest("[data-r]");
   if (b) { const a = b.dataset.area; ruta.resp[a] = ruta.resp[a] === b.dataset.r ? undefined : b.dataset.r; if (!ruta.resp[a]) delete ruta.resp[a]; actualizarRuta(); return; }
   const s = e.target.closest("[data-add]"); if (s) { alternar(s.dataset.add, true); return; }
@@ -10222,7 +10288,8 @@ function devolverNodos() {
 function irSesion(id) {
   const el = document.getElementById(id);
   let k = null;
-  if (/^area-/.test(id)) k = "a:" + id.slice(5);
+  if (/^area-/.test(id)) k = (tarjetasSesion().find(t => t.areas && t.areas.some(a => "area-" + a.id === id)) || { k: "a:" + id.slice(5) }).k;
+  else if (/^g-/.test(id)) k = "g:" + id.slice(2);
   else if (/^b-/.test(id)) { const b = rutaActual().find(x => "b-" + x.id === id); k = b && (tarjetasSesion().find(t => t.b === b) || {}).k; }
   else for (const b of [...VS_ANTES, ...VS_DESPUES]) if (el && b.nodos.some(n => { const r = document.getElementById(n); return r && r.contains(el); })) { k = "x:" + b.id; break; }
   if (!k) return;
@@ -10237,7 +10304,7 @@ function tarjetasSesion() {
     else if (b.tipo === "check") out.push({ k: "c:" + b.id, b });
     else {
       if (b.aDemanda) out.push({ k: "e:" + b.id, b });
-      for (const a of areasDe(b, ab)) out.push({ k: "a:" + a.id, b, a });
+      for (const x of porGrupos(areasDe(b, ab))) out.push(x.g ? { k: "g:" + x.g, b, g: x.g, areas: x.areas } : { k: "a:" + x.a.id, b, a: x.a });
     }
   }
   return out;
@@ -10274,7 +10341,7 @@ function pintarSesion() {
   const riesgo = rb ? areasDe(rb).map(a => { const r = ruta.resp[a.id]; return `<button type="button" class="vs-rp${r ? " r-" + r : ""}" data-vs-ir="a:${a.id}">${esc(a.t)}: <b>${r ? esc(etResp(a, r)) : "sin explorar"}</b></button>`; }).join("") : "";
   const g = grabacionLista() ? `<button type="button" class="sec${grabando() ? " grabando" : ""}" id="vs-grabar">${esc($("#ia-grabar").textContent)}</button>` : "";
   const cuerpo = c.k[0] === "x" ? `<div class="vs-card"><div class="vs-eti">${esc(c.b.largo || c.b.t)}</div><div id="vs-hueco"></div></div>`
-    : c.k[0] === "c" ? sesionCheck(c) : c.k[0] === "e" ? sesionElegir(c) : sesionArea(c);
+    : c.k[0] === "c" ? sesionCheck(c) : c.k[0] === "e" ? sesionElegir(c) : c.g ? sesionGrupo(c) : sesionArea(c);
   const nHip = hipSugeridas().length, nObs = eemTocado.size;
   const hojaPrevia = document.querySelector("#vista-sesion .vs-hoja"), scrollHoja = hojaPrevia && vs.hojaPrevia === vs.hoja ? hojaPrevia.scrollTop : 0;
   vs.hojaPrevia = vs.hoja;
@@ -10317,6 +10384,16 @@ function chipsAreasSesion(b, conSugeridas) {
 }
 function sesionElegir(c) {
   return `<div class="vs-card"><div class="vs-eti">${esc(c.b.t)}</div><p class="vs-q">¿Hay algo más que convenga explorar a fondo?</p>${chipsAreasSesion(c.b, true)}</div>`;
+}
+// Una fila por tema; las teclas 1, 2, 3… responden la primera fila que falta.
+function sesionGrupo(c) {
+  const sig = c.areas.find(a => !ruta.resp[a.id]);
+  return `<div class="vs-card"><div class="vs-eti">${esc(c.b.t)} · ${esc(GRUPOS[c.g].t)}</div><p class="vs-q">${esc(preguntaGrupo(c.g))}</p><div class="vs-filas">${c.areas.map(a => {
+    const r = ruta.resp[a.id], dets = r === "P" || r === "D" ? detVisibles(a) : [];
+    return `<div class="vs-fila${a === sig ? " sig" : ""}" data-vs-fila="${a.id}" role="group" aria-label="${esc(a.t)}"><div class="tema"><b>${esc(a.t)}</b><small>${esc((pob() === "infancia" && a.qInf) || a.q)}</small></div>
+      <div class="ops">${opsDe(a).map(([x, et], j) => `<button type="button" data-vs-r="${x}" aria-pressed="${r === x}">${esc(et)}${a === sig ? `<kbd>${j + 1}</kbd>` : ""}</button>`).join("")}</div>
+      ${dets.length ? `<div class="vs-det">${dets.map(([d, j]) => `<button type="button" class="vs-chip" data-vs-det="${j}" aria-pressed="${!!(ruta.det[a.id] || {})[j]}">${esc((pob() === "infancia" && d.tInf) || d.t)}</button>`).join("")}</div>` : ""}</div>`;
+  }).join("")}</div>${restoHtml(c.g, c.areas)}</div>`;
 }
 function sesionArea(c) {
   const a = c.a, r = ruta.resp[a.id], abierta = r === "P" || r === "D", dets = detVisibles(a);
@@ -10385,7 +10462,11 @@ $("#vista-sesion").addEventListener("submit", async e => {
 $("#vista-sesion").addEventListener("click", e => {
   const t = e.target.closest("button, [data-vs-cerrar]"); if (!t) return;
   const D = t.dataset, c = tarjetasSesion()[idxSesion(tarjetasSesion())];
-  if (D.vsR && c.a) {
+  const fila = c.g && t.closest("[data-vs-fila]")?.dataset.vsFila;
+  if (D.gResto) { grupoResto(D.gResto); cambioSesion(); }
+  else if (fila && D.vsR) { if (ruta.resp[fila] === D.vsR) delete ruta.resp[fila]; else ruta.resp[fila] = D.vsR; cambioSesion(); }
+  else if (fila && D.vsDet != null) { const m = ruta.det[fila] = ruta.det[fila] || {}; m[D.vsDet] = !m[D.vsDet]; cambioSesion(); }
+  else if (D.vsR && c.a) {
     const a = c.a; ruta.resp[a.id] = ruta.resp[a.id] === D.vsR ? undefined : D.vsR; if (!ruta.resp[a.id]) delete ruta.resp[a.id];
     cambioSesion();
     // Sin detalles ni alerta que mirar (o con la respuesta que no los abre), pasa sola a la siguiente.
@@ -10452,7 +10533,8 @@ document.addEventListener("keydown", e => {
   }
   if (vs.hoja) return;
   const c = tarjetasSesion()[idxSesion(tarjetasSesion())];
-  if (/^[1-3]$/.test(e.key) && c.a) { const o = opsDe(c.a)[+e.key - 1]; if (o) $(`#vista-sesion [data-vs-r="${o[0]}"]`).click(); }
+  if (/^[1-4]$/.test(e.key) && c.g) { $(`#vista-sesion .vs-fila.sig [data-vs-r]:nth-child(${e.key})`)?.click(); }
+  else if (/^[1-3]$/.test(e.key) && c.a) { const o = opsDe(c.a)[+e.key - 1]; if (o) $(`#vista-sesion [data-vs-r="${o[0]}"]`).click(); }
   else if (e.key === "Enter" || e.key === "ArrowRight") { if (e.target.closest && e.target.closest("button") && e.key === "Enter") return; e.preventDefault(); moverSesion(1); }
   else if (e.key === "ArrowLeft") moverSesion(-1);
   else if (e.key.toLowerCase() === "o") { vs.hoja = "obs"; pintarSesion(); }
@@ -10476,7 +10558,7 @@ const INST_URL = "https://juanboya7.github.io/seminario-clinico/instrumentos/";
 const INST_AREA = { suicidio: ["Riesgo suicida"], animo: ["Ánimo y depresión"], euforia: ["Ánimo y depresión"], ansiedad: ["Ansiedad"], panico: ["Ansiedad"], miedos: ["Ansiedad"],
   toc: ["TOC y conductas repetitivas"], trauma: ["Trauma y duelo"], psicosis: ["Síntomas psicóticos"], consumo: ["Consumo, juego y pantallas"], alimentacion: ["Alimentación"],
   sueno: ["Salud, sueño y síntomas físicos"], somatico: ["Salud, sueño y síntomas físicos"], atencion: ["Neurodesarrollo y cognición"], memoria: ["Neurodesarrollo y cognición"],
-  desarrollo: ["Neurodesarrollo y cognición"], conducta: ["Familia, pareja y violencia"], violencia: ["Familia, pareja y violencia"], situacion: ["Familia, pareja y violencia", "Bienestar y apoyo social"],
+  desarrollo: ["Neurodesarrollo y cognición"], conducta: ["Familia, pareja y violencia"], violencia: ["Familia, pareja y violencia"], "sit-pareja": ["Familia, pareja y violencia"], "sit-familia": ["Familia, pareja y violencia"], ...Object.fromEntries(["trabajo", "colegio", "vivienda", "dinero", "legal", "migracion", "cambios"].map(k => ["sit-" + k, ["Bienestar y apoyo social"]])),
   relaciones: ["Autoestima, autocrítica y habilidades sociales"], funcionamiento: ["Malestar general"], "s-sintomas": ["Malestar general"] };
 const QUIEN_ET = { persona: "autoinforme", padres: "cuidadores", profesional: "lo aplica el profesional" };
 let instAplicados = [];
@@ -10705,7 +10787,7 @@ function devolucionSugerida() {
   const marcadas = areasVisibles().filter(a => ["P", "D"].includes(ruta.resp[a.id])).map(a => a.id);
   // Riesgo primero; luego las áreas en el orden de la ruta; al final, lo general.
   const orden = [...marcadas.filter(id => ["suicidio", "violencia"].includes(id)), ...marcadas.filter(id => !["suicidio", "violencia"].includes(id)), "general"];
-  for (const id of orden) for (const f of DEVOLUCION[id] || []) {
+  for (const id of orden) for (const f of DEVOLUCION[id] || DEVOLUCION[(areasVisibles().find(a => a.id === id) || {}).grupo] || []) {
     const t = typeof f === "string" ? f : (inf && f.inf) || f.t;
     if (!out.some(x => x.t === t)) out.push({ area: id, t });
   }
@@ -10786,7 +10868,8 @@ function resumenRuta() {
       l.push(`${a.t}: ${etResp(a, r).toLowerCase()}${det.length ? " — " + det.join("; ") : ""}.`);
     }
   }
-  const sin = areasVisibles().filter(a => !ruta.resp[a.id]).map(a => a.t.toLowerCase());
+  // Un grupo sin ninguna respuesta se nombra una sola vez.
+  const sin = porGrupos(areasVisibles()).flatMap(x => x.g && !estadoGrupo(x.areas) ? [GRUPOS[x.g].t.toLowerCase()] : (x.areas || [x.a]).filter(a => !ruta.resp[a.id]).map(a => a.t.toLowerCase()));
   if (l.length && sin.length) l.push(`Áreas no exploradas: ${sin.join(", ")}.`);
   return l;
 }
