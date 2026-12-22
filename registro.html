@@ -1003,7 +1003,7 @@ function hojaAtencion(a, p, salto) {
   h += `<h2>Datos de identificación</h2>${datosTabla(p, a)}`;
   if ((a.atencion.motivo || "").trim()) h += `<h2>${seg ? "Foco de la sesión" : "Motivo de consulta"}</h2><p class="cita">${esc(a.atencion.motivo.trim())}</p>`;
   h += `<h2>${seg ? "Evolución (informe de la sesión)" : "Historia clínica (informe de la sesión)"}</h2>${a.granola.trim() ? md(a.granola) : '<p class="nota">No se adjuntó el informe de la sesión.</p>'}`;
-  h += `<h2>Examen mental</h2>${eemTabla(a.examen)}`;
+  if (a.examen !== "") h += `<h2>Examen mental</h2>${eemTabla(a.examen)}`;
   if ((a.instrumentos || []).length) h += `<h2>Instrumentos aplicados</h2>${instTarjetas(a.instrumentos)}`;
   h += `<h2>Impresión diagnóstica</h2>${impresionTabla(a)}`;
   if ((a.observaciones || "").trim()) h += `<h3>Observaciones</h3>${md(a.observaciones)}`;

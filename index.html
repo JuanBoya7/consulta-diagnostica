@@ -251,7 +251,7 @@ body.en-sesion .marco{display:none}
 .vs-det .lbl{width:100%;font-size:.82rem;color:var(--ink-faint)}
 .vs-chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:7px 12px;font-size:.92rem;text-align:left;color:var(--ink)}
 .vs-chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
-.vs-fila{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:10px;border-bottom:1px solid var(--border)}
+.vs-fila{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,auto);gap:4px 14px;align-items:center;padding:10px;border-bottom:1px solid var(--border)}
 .vs-fila:last-child{border-bottom:0}
 .vs-fila.sig{background:var(--surface);border-radius:10px}
 .vs-fila .tema b{display:block;font-size:1.05rem}
@@ -263,7 +263,23 @@ body.en-sesion .marco{display:none}
 .vs-fila .ops button[aria-pressed=true][data-vs-r=P]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-dark)}
 .vs-fila .ops button[aria-pressed=true][data-vs-r=D]{border-color:var(--ambar);background:var(--ambar-soft);color:#7a4a17}
 .vs-fila .vs-det{grid-column:1/-1;margin-top:6px}
-.g-resto{margin-top:12px}
+.g-resto{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px}
+.resp{flex-wrap:wrap}
+.resp button[data-r=X],.vs-fila .ops button[data-vs-r=X],.ops button.no-ab{color:var(--ink-faint);background:none;border:1px dashed var(--border);font-weight:500}
+.vs-resp button[data-vs-r=X]{grid-column:1/-1;padding:8px 6px;font-size:.92rem;font-weight:500;color:var(--ink-soft);background:none;border-style:dashed}
+.vs-resp button[data-vs-r=X] kbd{display:inline;margin-left:8px}
+.resp button[aria-pressed=true][data-r=X],.vs-fila .ops button[aria-pressed=true][data-vs-r=X],.vs-resp button[aria-pressed=true][data-vs-r=X],.ops button.no-ab[aria-pressed=true]{background:var(--surface-alt);border:1px solid var(--ink-soft);color:var(--ink)}
+.chk-fila{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.chk-fila label{flex:1}
+button.no-ab{flex:0 0 auto;border-radius:999px;padding:4px 10px;font-size:.8rem}
+.checks button.no-ab,.vs-lista li button.no-ab{color:var(--ink-faint);background:none;border:1px dashed var(--border);font-weight:500}
+.vs-lista li{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+.vs-lista li:last-child{border-bottom:0}
+.vs-lista li button:first-child{border-bottom:0;flex:1}
+.vs-lista li button.no-ab{width:auto;padding:6px 12px;font-size:.85rem;border-radius:999px}
+.checks button.no-ab[aria-pressed=true],.vs-lista li button.no-ab[aria-pressed=true]{background:var(--surface-alt);border:1px solid var(--ink-soft);color:var(--ink)}
+.omitido label,.omitido [data-vs-chk]{color:var(--ink-faint)!important}
+.punto.r-X{background:none;border-style:dashed}
 .grupo-a .area{border:0;border-top:1px solid var(--border);border-radius:0;margin:0;padding:9px 0;background:none}
 .punto.r-N{background:var(--ink-soft);border-color:var(--ink-soft)}
 .grupo-a .a-q{margin-bottom:6px}
@@ -272,10 +288,9 @@ body.en-sesion .marco{display:none}
 @media (max-width:760px){.vs-fila{grid-template-columns:1fr}.vs-fila .ops{justify-content:flex-start}}
 .vs-lista{list-style:none;margin:0;padding:0}
 .vs-lista button{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:none;border-radius:0;padding:11px 4px;font-size:1.15rem;border-bottom:1px solid var(--border);color:var(--ink)}
-.vs-lista li:last-child button{border-bottom:0}
 .vs-lista .box{flex:0 0 22px;height:22px;border:2px solid var(--border);border-radius:6px;margin-top:3px}
 .vs-lista [aria-pressed=true] .box{background:var(--accent);border-color:var(--accent)}
-.vs-lista [aria-pressed=true] span:last-child{color:var(--ink-faint);text-decoration:line-through}
+.vs-lista [data-vs-chk][aria-pressed=true] span:last-child{color:var(--ink-faint);text-decoration:line-through}
 .vs-nav{display:flex;justify-content:space-between;align-items:center;margin-top:16px;gap:10px}
 .vs-nav .pos{font-size:.82rem;color:var(--ink-faint)}
 .vs-grupo{margin-top:12px}
@@ -8918,7 +8933,8 @@ const ESPECIFICADORES = {
    (Weisz, programa FIRST).
 
    RUTA: bloques.
-     tipo "check": ítems que se marcan como realizados.
+     tipo "check": ítems que se marcan como realizados. Con «omitible», cada ítem ofrece además
+       «No se abordó» (se guarda en ruta.resp["i:" + id] = "X").
      tipo "filtro": áreas con pregunta de filtro y respuesta Presente / Dudoso / Ausente (sin
        marcar = no explorado). Con Presente o Dudoso se abren los detalles.
      aDemanda: las áreas del bloque se muestran como globos y solo se despliega la que el
@@ -8930,7 +8946,8 @@ const ESPECIFICADORES = {
        alimentan el examen mental).
    Campos de un área:
      ops           respuestas propias en lugar de Presente / Dudoso / Ausente: [[código, texto]];
-                   «P» y «D» abren los detalles, como siempre
+                   «P» y «D» abren los detalles, como siempre. La página suma a todas «No se abordó»
+                   («X»): cierra el tema y lo omite en la historia
      q / qInf      pregunta (qInf: a cuidadores o al niño, si cambia)
      grupo         clave de GRUPOS: las áreas seguidas del mismo grupo van juntas, una fila cada una
      pob           "adultos" | "infancia" (por defecto, ambas)
@@ -8977,7 +8994,7 @@ const RUTA = [
     { id: "espera", t: "Qué espera de la atención" },
     { id: "asolas", t: "Un espacio a solas con el niño o adolescente", pob: "infancia" }] },
 
-  { id: "problema", t: "Problema actual y antecedentes", tipo: "check", items: [
+  { id: "problema", t: "Problema actual y antecedentes", tipo: "check", omitible: true, items: [
     { id: "inicio", t: "Desde cuándo: la primera vez que lo notó" },
     { id: "desenc", t: "Qué pasaba en su vida cuando empezó" },
     { id: "curso", t: "Curso: continuo o por episodios; mejora o empeora" },
@@ -9313,7 +9330,7 @@ const RUTA = [
       det: [
         { t: "Deterioro o malestar significativo en su vida diaria", m: ["*det"] }] }] },
 
-  { id: "recursos", t: "Recursos y cierre", tipo: "check", items: [
+  { id: "recursos", t: "Recursos y cierre", tipo: "check", omitible: true, items: [
     { id: "red", t: "Red de apoyo: con quién cuenta" },
     { id: "fortalezas", t: "Fortalezas, intereses y lo que le ha funcionado antes" },
     { id: "objetivos", t: "Qué le gustaría lograr" },
@@ -9347,7 +9364,7 @@ const RUTA_SEG = [
     RUTA.find(b => b.id === "contexto").areas.find(a => a.id === "funcionamiento")] },
   // Si aparecen síntomas nuevos, las áreas de la consulta inicial se abren a demanda (2026-12-07).
   RUTA.find(b => b.aDemanda),
-  { id: "s-cierre", t: "Cierre", tipo: "check", items: [
+  { id: "s-cierre", t: "Cierre", tipo: "check", omitible: true, items: [
     { id: "s-resumen", t: "Resumen de lo trabajado" },
     { id: "s-tareas-nuevas", t: "Tareas para la próxima sesión" },
     { id: "s-cita", t: "Fecha de la próxima cita" }] }
@@ -9363,7 +9380,7 @@ const EXAMEN = [
   // Ánimo referido: sin «normal», porque lo dice el consultante y se marca a mano.
   // negacionesSoloSinOps: las negaciones de la ruta («niega ánimo bajo», «sueño sin alteraciones
   // referidas») solo se escriben si no hay un globo marcado en el dominio (evita repetirlo).
-  { id: "animo", t: "Ánimo (referido)", negacionesSoloSinOps: true, ops: ["estable", "triste o desanimado", "irritable", "ansioso o preocupado", "elevado"] },
+  { id: "animo", t: "Ánimo (referido)", omiteSi: "animo", negacionesSoloSinOps: true, ops: ["estable", "triste o desanimado", "irritable", "ansioso o preocupado", "elevado"] },
   { id: "curso", t: "Curso del pensamiento", normal: [0], ops: ["lógico y coherente", "circunstancial", "tangencial", "fuga de ideas", "bloqueos", "desorganizado", "enlentecido"] },
   { id: "contenido", t: "Contenido del pensamiento", normal: [0], ops: ["acorde al motivo de consulta, sin ideas delirantes aparentes", "rumiativo", "ideas extrañas o sobrevaloradas"] },
   // soloSinHallazgos: el botón de «sin alteraciones» no lo marca si la ruta ya trae un hallazgo
@@ -9371,9 +9388,11 @@ const EXAMEN = [
   { id: "sensopercepcion", t: "Sensopercepción", normal: [0], soloSinHallazgos: true, ops: ["sin alteraciones aparentes durante la entrevista", "parece responder a estímulos que no están presentes"] },
   { id: "cognicion", t: "Atención y memoria", normal: [0], ops: ["atención y memoria conservadas durante la entrevista", "se distrae con facilidad", "olvida lo conversado o se confunde"] },
   { id: "inteligencia", t: "Inteligencia (impresión clínica)", normal: [0], ops: ["impresiona acorde a su escolaridad", "impresiona por debajo de lo esperado"] },
+  // normalOmite: la opción normal i no se marca si esa área de la ruta «no se abordó»; omiteSi (en ánimo),
+  // lo mismo para el dominio entero.
   // normalExcluye: la opción normal i no se marca si la ruta trae un hallazgo que contenga ese
   // texto (por ejemplo, «sueño conservado» frente a «refiere alteraciones del sueño»).
-  { id: "funciones", t: "Funciones somáticas (sueño y apetito)", negacionesSoloSinOps: true, normal: [0, 3], normalExcluye: { 0: "sueño", 3: "apetito|alimentación" },
+  { id: "funciones", t: "Funciones somáticas (sueño y apetito)", negacionesSoloSinOps: true, normal: [0, 3], normalOmite: { 0: "sueno", 3: "alimentacion" }, normalExcluye: { 0: "sueño", 3: "apetito|alimentación" },
     ops: ["sueño conservado", "dificultad para dormir", "duerme de más", "apetito conservado", "apetito disminuido", "apetito aumentado"] },
   { id: "introspeccion", t: "Introspección", normal: [0], ops: ["reconoce el problema y la necesidad de ayuda", "introspección parcial", "introspección escasa"] },
   { id: "juicio", t: "Juicio", normal: [0], ops: ["conservado", "comprometido (decisiones de riesgo)"] },
@@ -9941,7 +9960,22 @@ $("#buscar-abrir").addEventListener("click", () => {
 // ---------- Ruta de primera entrevista ----------
 const visible = x => !x.pob || x.pob === pob();
 const OPS_BASE = [["P", "Presente"], ["D", "Dudoso"], ["A", "Ausente"]];
-const opsDe = a => a.ops || OPS_BASE;
+// «No se abordó» (pedido del docente, 2026-12-22): cierra el tema sin dejar rastro en la historia. No sale en
+// el resumen ni en el examen mental, y a Claude se le pide callarlo (iaSolicitud, regla 6b del sistema).
+const NO_AB = ["X", "No se abordó"];
+const opsDe = a => [...(a.ops || OPS_BASE), NO_AB];
+// Ítems de casilla (bloques «omitible»): la marca va en ruta.resp con «i:» para no chocar con las áreas.
+const itemOmitido = it => !ruta.chk[it.id] && ruta.resp["i:" + it.id] === "X";
+const itemCerrado = it => !!ruta.chk[it.id] || itemOmitido(it);
+const textoItem = it => (pob() === "infancia" && it.tInf) || it.t;
+function omitirItem(id) { const k = "i:" + id; if (ruta.resp[k] && !ruta.chk[id]) delete ruta.resp[k]; else { ruta.resp[k] = "X"; delete ruta.chk[id]; } }
+function omitirResto(idB) { const b = rutaActual().find(x => x.id === idB); for (const it of b.items.filter(visible)) if (!itemCerrado(it) && it.id !== POOL_ITEM[idB]) ruta.resp["i:" + it.id] = "X"; }
+const itemsOmitidos = () => rutaActual().filter(b => b.omitible).flatMap(b => b.items.filter(visible).filter(itemOmitido).map(it => `${b.t}: ${textoItem(it)}`));
+const omitirItemHtml = (b, it) => b.omitible && it.id !== POOL_ITEM[b.id] ? `<button type="button" class="no-ab" data-omitir="${it.id}" aria-pressed="${itemOmitido(it)}">${NO_AB[1]}</button>` : "";
+const omitirRestoHtml = b => b.omitible && b.items.filter(visible).some(it => !itemCerrado(it) && it.id !== POOL_ITEM[b.id]) ? `<div class="g-resto"><button type="button" class="sec" data-omitir-resto="${b.id}">Lo demás no se abordó</button></div>` : "";
+// Áreas para profundizar que no se abrieron: si no salieron en la sesión, tampoco se echan en falta.
+const areasSinAbrir = () => { const ab = desplegadas(); return rutaActual().filter(b => b.aDemanda).flatMap(b => b.areas.filter(visible).filter(a => !ab.has(a.id))); };
+const noAbordadas = () => areasVisibles().filter(a => ruta.resp[a.id] === "X");
 const etResp = (a, r) => (opsDe(a).find(o => o[0] === r) || [, ""])[1];
 const rutaActual = () => modo === "seguimiento" ? RUTA_SEG : RUTA;
 // Áreas que el clínico eligió para profundizar (globos de los bloques «aDemanda»).
@@ -9995,10 +10029,10 @@ function porGrupos(areas) {
   }
   return out;
 }
-const estadoGrupo = as => ["P", "D", "A", "N"].find(x => as.some(a => ruta.resp[a.id] === x)) || "";
+const estadoGrupo = as => ["P", "D", "A", "N", "X"].find(x => as.some(a => ruta.resp[a.id] === x)) || "";
 const preguntaGrupo = g => (pob() === "infancia" && GRUPOS[g].qInf) || GRUPOS[g].q;
-function grupoResto(g) { for (const a of areasVisibles()) if (a.grupo === g && !ruta.resp[a.id]) ruta.resp[a.id] = "A"; }
-const restoHtml = (g, as) => as.some(a => !ruta.resp[a.id]) ? `<button type="button" class="sec g-resto" data-g-resto="${g}">${esc(GRUPOS[g].resto)}</button>` : "";
+function grupoResto(g, r) { for (const a of areasVisibles()) if (a.grupo === g && !ruta.resp[a.id]) ruta.resp[a.id] = r; }
+const restoHtml = (g, as) => as.some(a => !ruta.resp[a.id]) ? `<div class="g-resto"><button type="button" class="sec" data-g-resto="${g}" data-g-r="A">${esc(GRUPOS[g].resto)}</button> <button type="button" class="sec" data-g-resto="${g}" data-g-r="X">Lo demás no se abordó</button></div>` : "";
 function grupoHtml({ g, areas }) {
   const e = estadoGrupo(areas);
   return `<div class="area grupo-a${e ? " r-" + e : ""}" id="g-${g}"><div class="a-t">${esc(GRUPOS[g].t)}</div><div class="a-q">${esc(preguntaGrupo(g))}</div>${areas.map(areaHtml).join("")}${restoHtml(g, areas)}</div>`;
@@ -10008,11 +10042,11 @@ function pintarRuta() {
   const ab = desplegadas();
   for (const b of rutaActual()) {
     if (b.tipo === "check") {
-      const items = b.items.filter(visible), n = items.filter(it => ruta.chk[it.id]).length;
-      html += `<div class="bloque" id="b-${b.id}"><h3>${esc(b.t)} <span class="cuenta">${n} de ${items.length}</span></h3><div class="checks">${items.map(it => `<label><input type="checkbox" data-chk="${it.id}"${ruta.chk[it.id] ? " checked" : ""}> ${esc((pob() === "infancia" && it.tInf) || it.t)}</label>`).join("")}</div></div>`;
+      const items = b.items.filter(visible), n = items.filter(itemCerrado).length;
+      html += `<div class="bloque" id="b-${b.id}"><h3>${esc(b.t)} <span class="cuenta">${n} de ${items.length}</span></h3><div class="checks">${items.map(it => `<div class="chk-fila${itemOmitido(it) ? " omitido" : ""}"><label><input type="checkbox" data-chk="${it.id}"${ruta.chk[it.id] ? " checked" : ""}> ${esc(textoItem(it))}</label>${omitirItemHtml(b, it)}</div>`).join("")}</div>${omitirRestoHtml(b)}</div>`;
     } else {
       const areas = areasDe(b, ab), n = areas.filter(a => ruta.resp[a.id]).length;
-      html += `<div class="bloque${b.fijo ? " riesgo" : ""}" id="b-${b.id}"><h3${b.fijo || b.obligatorio ? ' class="oblig"' : ""}><span>${esc(b.t)}</span> <span class="cuenta">${areas.length ? `${n} de ${areas.length} exploradas` : ""}</span></h3>`;
+      html += `<div class="bloque${b.fijo ? " riesgo" : ""}" id="b-${b.id}"><h3${b.fijo || b.obligatorio ? ' class="oblig"' : ""}><span>${esc(b.t)}</span> <span class="cuenta">${areas.length ? `${n} de ${areas.length}` : ""}</span></h3>`;
       // En pantallas anchas los globos van en el lateral izquierdo; aquí, solo en las angostas.
       if (b.aDemanda) html += globosHtml(b, ab, "globos en-bloque");
       html += porGrupos(areas).map(x => x.g ? grupoHtml(x) : areaHtml(x.a)).join("");
@@ -10063,7 +10097,7 @@ function pintarLaterales() {
   h += `<div class="lat-t">Entrevista</div><ul>`;
   if ($("#s-datos")) h += item("s-datos", "Datos de la atención", "entrevista");
   for (const b of rutaActual()) {
-    const extra = b.tipo === "check" ? `${b.items.filter(visible).filter(it => ruta.chk[it.id]).length}/${b.items.filter(visible).length}` : "";
+    const extra = b.tipo === "check" ? `${b.items.filter(visible).filter(itemCerrado).length}/${b.items.filter(visible).length}` : "";
     h += item("b-" + b.id, b.t, "entrevista", false, null, extra);
     if (b.tipo === "filtro") for (const { g, a, areas } of porGrupos(areasDe(b, ab))) {
       if (g) { h += item("g-" + g, GRUPOS[g].t, "entrevista", true, estadoGrupo(areas) ? "r-" + estadoGrupo(areas) : "vacio", `${areas.filter(x => ruta.resp[x.id]).length}/${areas.length}`); continue; }
@@ -10103,7 +10137,8 @@ function actualizarRuta() {
   window.scrollTo(0, y);
 }
 $("#ruta").addEventListener("click", e => {
-  const gr = e.target.closest("[data-g-resto]"); if (gr) { grupoResto(gr.dataset.gResto); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
+  const om = e.target.closest("[data-omitir], [data-omitir-resto]"); if (om) { if (om.dataset.omitir) omitirItem(om.dataset.omitir); else omitirResto(om.dataset.omitirResto); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
+  const gr = e.target.closest("[data-g-resto]"); if (gr) { grupoResto(gr.dataset.gResto, gr.dataset.gR); if (typeof sucio !== "undefined") sucio = true; actualizarRuta(); return; }
   const b = e.target.closest("[data-r]");
   if (b) { const a = b.dataset.area; ruta.resp[a] = ruta.resp[a] === b.dataset.r ? undefined : b.dataset.r; if (!ruta.resp[a]) delete ruta.resp[a]; actualizarRuta(); return; }
   const s = e.target.closest("[data-add]"); if (s) { alternar(s.dataset.add, true); return; }
@@ -10111,7 +10146,7 @@ $("#ruta").addEventListener("click", e => {
 });
 $("#ruta").addEventListener("change", e => {
   const i = e.target;
-  if (i.dataset.chk) { ruta.chk[i.dataset.chk] = i.checked; pintarRuta(); return; }
+  if (i.dataset.chk) { ruta.chk[i.dataset.chk] = i.checked; delete ruta.resp["i:" + i.dataset.chk]; pintarRuta(); return; }
   if (i.dataset.adet) { ruta.det[i.dataset.adet] = ruta.det[i.dataset.adet] || {}; ruta.det[i.dataset.adet][i.dataset.i] = i.checked; actualizarRuta(); }
 });
 $("#sugeridas").addEventListener("click", e => {
@@ -10131,7 +10166,7 @@ function derivadas() {
   const out = {};
   const add = (d, t) => (out[d] = out[d] || []).push(t);
   for (const a of areasVisibles()) {
-    const r = ruta.resp[a.id]; if (!r || !a.eem) continue;
+    const r = ruta.resp[a.id]; if (!["P", "D", "A"].includes(r) || !a.eem) continue;
     if (r === "A") { parEem(a.eem.A).forEach(([d, t]) => add(d, voz(t))); continue; }
     const marc = detMarcados(a);
     const extra = marc.filter(d => typeof d.eem === "string").map(d => d.eem);
@@ -10149,9 +10184,12 @@ function eemPorDefecto() {
   for (const d of EXAMEN) {
     if (eemTocado.has(d.id)) continue;
     delete eem[d.id];
+    // Tema de la ruta que no se abordó: el dominio que depende de él no se afirma ni se echa en falta.
+    if (d.omiteSi && ruta.resp[d.omiteSi] === "X" && !(der[d.id] || []).length) { eem[d.id] = new Set([-1]); continue; }
     if (!d.normal || (d.soloSinHallazgos && hallazgosDe(d, der).length)) continue;
-    const ops = d.normal.filter(i => !(d.normalExcluye && d.normalExcluye[i] && hallazgosDe(d, der).some(t => new RegExp(d.normalExcluye[i]).test(t))));
+    const ops = d.normal.filter(i => !(d.normalOmite && ruta.resp[d.normalOmite[i]] === "X") && !(d.normalExcluye && d.normalExcluye[i] && hallazgosDe(d, der).some(t => new RegExp(d.normalExcluye[i]).test(t))));
     if (ops.length) eem[d.id] = new Set(ops);
+    else if (d.normalOmite && Object.values(d.normalOmite).every(a => ruta.resp[a] === "X") && !(der[d.id] || []).length) eem[d.id] = new Set([-1]);
   }
   const visibles = new Set(areasVisibles().map(a => a.id));
   for (const r of INCONGRUENCIAS) if (r.si.every(c => cumpleCond(c, visibles)))
@@ -10159,6 +10197,8 @@ function eemPorDefecto() {
 }
 function tocarEem(dom, i) {
   const s = eem[dom] = eem[dom] || new Set();
+  // -1 = «No se abordó»: excluye las demás opciones del dominio.
+  if (i === -1) { if (!s.has(-1)) s.clear(); } else s.delete(-1);
   // Al cambiar un dominio que estaba por defecto, sale el «normal» que choca con lo elegido.
   if (!eemTocado.has(dom)) {
     eemTocado.add(dom);
@@ -10168,12 +10208,13 @@ function tocarEem(dom, i) {
   pintarExamen();
   if (typeof pintarSesion === "function") pintarSesion();
 }
+const eemOmitirHtml = (kd, ko, d, sel) => `<button type="button" class="no-ab" ${kd}="${d.id}" ${ko}="-1" aria-pressed="${sel.has(-1)}">${NO_AB[1]}</button>`;
 function pintarExamen() {
   eemPorDefecto();
   const der = derivadas();
   $("#examen").innerHTML = EXAMEN.map(d => {
     const sel = eem[d.id] || new Set(), defecto = !eemTocado.has(d.id) && sel.size;
-    const ops = d.ops ? `<div class="ops">${d.ops.map((o, i) => `<button type="button" data-dom="${d.id}" data-op="${i}" aria-pressed="${sel.has(i)}">${esc(o)}</button>`).join("")}</div>` : "";
+    const ops = d.ops ? `<div class="ops">${d.ops.map((o, i) => `<button type="button" data-dom="${d.id}" data-op="${i}" aria-pressed="${sel.has(i)}">${esc(o)}</button>`).join("")}${eemOmitirHtml("data-dom", "data-op", d, sel)}</div>` : "";
     const dv = der[d.id] ? `<div class="deriv">De la ruta: ${esc(der[d.id].join("; "))}</div>` : !d.ops ? '<div class="deriv">Se llena con las respuestas de la ruta.</div>' : "";
     return `<div class="eem-fila${defecto ? " defecto" : ""}" id="eem-${d.id}"><span class="rot">${esc(d.t)}${defecto ? '<small class="por-def">por defecto</small>' : ""}</span><div>${ops}${dv}</div></div>`;
   }).join("");
@@ -10211,14 +10252,17 @@ function pintarIncongruencias() {
 function textoExamen() {
   const der = derivadas(), lineas = [], faltan = [];
   for (const d of EXAMEN) {
-    const marcadas = [...(eem[d.id] || [])].sort((a, b) => a - b).map(i => d.ops[i]);
+    const omitido = eem[d.id]?.has(-1);
+    const marcadas = [...(eem[d.id] || [])].filter(i => i >= 0).sort((a, b) => a - b).map(i => d.ops[i]);
     const negacion = t => /^(niega|sin reporte de|sueño sin|apetito sin)/.test(t);
     const partes = [...marcadas, ...(der[d.id] || []).filter(t => !(d.negacionesSoloSinOps && marcadas.length && negacion(t)))];
+    if (!partes.length && omitido) continue;
     if (!partes.length) { faltan.push(d.t.replace(/ \(.*\)$/, "").toLowerCase()); continue; }
     const t = partes.join("; ");
     lineas.push(`${d.t}: ${t.charAt(0).toUpperCase() + t.slice(1)}.`);
   }
-  if (!lineas.length) return "Aún no hay nada marcado.";
+  // Todo el examen «No se abordó»: vacío, y la historia omite el apartado.
+  if (!lineas.length) return faltan.length ? "Aún no hay nada marcado." : "";
   if (faltan.length) lineas.push(`No registrado: ${faltan.join(", ")}.`);
   return lineas.join("\n");
 }
@@ -10321,7 +10365,7 @@ function relojSesion() {
 }
 function estadoBloqueSesion(b) {
   const ab = desplegadas();
-  if (b.tipo === "check") { const it = b.items.filter(visible); return { n: it.filter(x => ruta.chk[x.id]).length, de: it.length }; }
+  if (b.tipo === "check") { const it = b.items.filter(visible); return { n: it.filter(itemCerrado).length, de: it.length }; }
   const ar = areasDe(b, ab); return { n: ar.filter(a => ruta.resp[a.id]).length, de: ar.length, dem: b.aDemanda };
 }
 function pintarSesion() {
@@ -10369,7 +10413,7 @@ function sesionCheck(c) {
   }
   const extra = ["recursos", "s-cierre"].includes(c.b.id) ? sesionCierreExtra(c) : "";
   return `<div class="vs-card"><div class="vs-eti">${esc(c.b.t)}</div><ul class="vs-lista">${c.b.items.filter(visible).filter(it => it.id !== POOL_ITEM[c.b.id]).map(it =>
-    `<li><button type="button" data-vs-chk="${it.id}" aria-pressed="${!!ruta.chk[it.id]}"><span class="box"></span><span>${esc((pob() === "infancia" && it.tInf) || it.t)}</span></button></li>`).join("")}</ul>${extra}${falta}</div>`;
+    `<li class="${itemOmitido(it) ? "omitido" : ""}"><button type="button" data-vs-chk="${it.id}" aria-pressed="${!!ruta.chk[it.id]}"><span class="box"></span><span>${esc(textoItem(it))}</span></button>${omitirItemHtml(c.b, it)}</li>`).join("")}</ul>${omitirRestoHtml(c.b)}${extra}${falta}</div>`;
 }
 function chipsAreasSesion(b, conSugeridas) {
   const H0 = new Set(hipSugeridas()), ab = desplegadas(), todas = ordenadas(b).filter(visible);
@@ -10410,7 +10454,7 @@ function sesionHoja() {
   const cerrar = '<button type="button" class="sec" data-vs-cerrar title="Tecla Esc">Cerrar</button>';
   if (vs.hoja === "obs") return `<h3>Examen mental ${cerrar}</h3><p class="meta">Lo que no toque sigue sin alteraciones.</p>${EXAMEN.filter(d => d.ops).map(d => {
     const sel = eem[d.id] || new Set(), defecto = !eemTocado.has(d.id) && sel.size;
-    return `<div class="eem-fila${defecto ? " defecto" : ""}"><span class="rot">${esc(d.t)}${defecto ? '<small class="por-def">por defecto</small>' : ""}</span><div class="ops">${d.ops.map((o, i) => `<button type="button" data-vs-dom="${d.id}" data-vs-op="${i}" aria-pressed="${sel.has(i)}">${esc(o)}</button>`).join("")}</div></div>`;
+    return `<div class="eem-fila${defecto ? " defecto" : ""}"><span class="rot">${esc(d.t)}${defecto ? '<small class="por-def">por defecto</small>' : ""}</span><div class="ops">${d.ops.map((o, i) => `<button type="button" data-vs-dom="${d.id}" data-vs-op="${i}" aria-pressed="${sel.has(i)}">${esc(o)}</button>`).join("")}${eemOmitirHtml("data-vs-dom", "data-vs-op", d, sel)}</div></div>`;
   }).join("")}`;
   if (vs.hoja === "hip") { const hs = hipSugeridas(); return `<h3>Hipótesis sugeridas ${cerrar}</h3><p class="meta">Sugerencias a partir de lo marcado. Los criterios se verifican en la vista completa.</p>${hs.length ? `<div class="vs-det">${hs.map(id => `<button type="button" class="vs-chip" data-vs-hip="${id}" aria-pressed="${elegidas.includes(id)}">${elegidas.includes(id) ? "✓" : "+"} ${esc(H[id].t)}</button>`).join("")}</div>` : '<p class="meta">Ninguna por ahora.</p>'}`; }
   if (vs.hoja === "inst") return hojaInstrumentos(cerrar);
@@ -10463,7 +10507,7 @@ $("#vista-sesion").addEventListener("click", e => {
   const t = e.target.closest("button, [data-vs-cerrar]"); if (!t) return;
   const D = t.dataset, c = tarjetasSesion()[idxSesion(tarjetasSesion())];
   const fila = c.g && t.closest("[data-vs-fila]")?.dataset.vsFila;
-  if (D.gResto) { grupoResto(D.gResto); cambioSesion(); }
+  if (D.gResto) { grupoResto(D.gResto, D.gR); cambioSesion(); }
   else if (fila && D.vsR) { if (ruta.resp[fila] === D.vsR) delete ruta.resp[fila]; else ruta.resp[fila] = D.vsR; cambioSesion(); }
   else if (fila && D.vsDet != null) { const m = ruta.det[fila] = ruta.det[fila] || {}; m[D.vsDet] = !m[D.vsDet]; cambioSesion(); }
   else if (D.vsR && c.a) {
@@ -10474,7 +10518,9 @@ $("#vista-sesion").addEventListener("click", e => {
     if (r && (!["P", "D"].includes(r) || (!detVisibles(a).length && !a.alerta))) moverSesion(1);
   }
   else if (D.vsDet != null && c.a) { const m = ruta.det[c.a.id] = ruta.det[c.a.id] || {}; m[D.vsDet] = !m[D.vsDet]; cambioSesion(); }
-  else if (D.vsChk) { ruta.chk[D.vsChk] = !ruta.chk[D.vsChk]; cambioSesion(); }
+  else if (D.vsChk) { ruta.chk[D.vsChk] = !ruta.chk[D.vsChk]; delete ruta.resp["i:" + D.vsChk]; cambioSesion(); }
+  else if (D.omitir) { omitirItem(D.omitir); cambioSesion(); }
+  else if (D.omitirResto) { omitirResto(D.omitirResto); cambioSesion(); }
   else if (D.vsArea) {
     const id = D.vsArea, enHoja = !!t.closest(".vs-hoja");
     if (ruta.manual[id]) { delete ruta.manual[id]; delete ruta.resp[id]; delete ruta.det[id]; }
@@ -10533,8 +10579,8 @@ document.addEventListener("keydown", e => {
   }
   if (vs.hoja) return;
   const c = tarjetasSesion()[idxSesion(tarjetasSesion())];
-  if (/^[1-4]$/.test(e.key) && c.g) { $(`#vista-sesion .vs-fila.sig [data-vs-r]:nth-child(${e.key})`)?.click(); }
-  else if (/^[1-3]$/.test(e.key) && c.a) { const o = opsDe(c.a)[+e.key - 1]; if (o) $(`#vista-sesion [data-vs-r="${o[0]}"]`).click(); }
+  if (/^[1-5]$/.test(e.key) && c.g) { $(`#vista-sesion .vs-fila.sig [data-vs-r]:nth-child(${e.key})`)?.click(); }
+  else if (/^[1-4]$/.test(e.key) && c.a) { const o = opsDe(c.a)[+e.key - 1]; if (o) $(`#vista-sesion [data-vs-r="${o[0]}"]`).click(); }
   else if (e.key === "Enter" || e.key === "ArrowRight") { if (e.target.closest && e.target.closest("button") && e.key === "Enter") return; e.preventDefault(); moverSesion(1); }
   else if (e.key === "ArrowLeft") moverSesion(-1);
   else if (e.key.toLowerCase() === "o") { vs.hoja = "obs"; pintarSesion(); }
@@ -10863,7 +10909,7 @@ function resumenRuta() {
       continue;
     }
     for (const a of areasDe(b, ab)) {
-      const r = ruta.resp[a.id]; if (!r) continue;
+      const r = ruta.resp[a.id]; if (!r || r === "X") continue;
       const det = detMarcados(a).map(d => ((pob() === "infancia" && d.tInf) || d.t).toLowerCase());
       l.push(`${a.t}: ${etResp(a, r).toLowerCase()}${det.length ? " — " + det.join("; ") : ""}.`);
     }
@@ -10877,7 +10923,7 @@ $("#copiar").addEventListener("click", async () => {
   const lineas = [];
   const rr = resumenRuta();
   if (rr.length) lineas.push(modo === "seguimiento" ? `Seguimiento, sesión ${sesion}` : "Primera entrevista", ...rr, "");
-  if (textoExamen() !== "Aún no hay nada marcado.") lineas.push("Examen mental", textoExamen(), "");
+  if (textoExamen() && textoExamen() !== "Aún no hay nada marcado.") lineas.push("Examen mental", textoExamen(), "");
   if (instIncluidos().length) lineas.push("Instrumentos aplicados", ...instIncluidos().map(x => x.interpretacion), "");
   if (elegidas.length) lineas.push("Impresión diagnóstica (hipótesis en verificación)");
   for (const id of elegidas) {
@@ -11415,7 +11461,7 @@ const RECETAS = {
 
 Reglas:
 - Usa solo información que aparezca en la transcripción. No inventes, no supongas y no completes datos.
-- Si un apartado no se exploró, escribe exactamente «No se exploró en esta sesión.».
+- Si un apartado no se exploró, escribe exactamente «No se exploró en esta sesión.», salvo los temas de la lista «Temas que no se abordaron», que se omiten sin decirlo.
 - Distingue lo que dice el consultante de lo que dice un acompañante («la madre refiere…»).
 - No escribas diagnósticos ni impresiones diagnósticas, ni examen mental: los registra el profesional aparte.
 - El motivo de consulta textual ya está registrado aparte: no abras un apartado con ese nombre ni lo copies.
@@ -11444,7 +11490,7 @@ Acuerdos de la sesión, tareas, remisiones y próxima cita.`,
 
 Reglas:
 - Usa solo información que aparezca en la transcripción. No inventes, no supongas y no completes datos.
-- Si un apartado no se trató, escribe exactamente «No se trató en esta sesión.».
+- Si un apartado no se trató, escribe exactamente «No se trató en esta sesión.», salvo los temas de la lista «Temas que no se abordaron», que se omiten sin decirlo.
 - No escribas diagnósticos ni examen mental: los registra el profesional aparte.
 - Describe las técnicas o intervenciones por lo que se hizo (por ejemplo, «se practicó la exposición a…», «se revisó el registro de pensamientos»), sin evaluar su eficacia más allá de lo que se observó en la sesión.
 - El foco de la sesión ya está registrado aparte: no abras un apartado de objetivo o foco de la sesión.
@@ -11593,8 +11639,14 @@ function iaSolicitud() {
     "", "## Receta del informe", "~~~text", RECETAS[seg ? "seguimiento" : "inicial"], "~~~"];
   const rr = resumenRuta();
   l.push("", "## Ruta de entrevista registrada", rr.length ? iaAnonimizar(rr.join("\n")) : "Sin registrar.");
+  const na = [...itemsOmitidos(), ...noAbordadas().map(a => `${a.grupo ? GRUPOS[a.grupo].t + ": " : ""}${a.t}`)];
+  if (na.length) l.push("", "## Temas que no se abordaron (omitir por completo)",
+    "Decisión clínica del psicólogo. No aparecen en nada de lo que se escribe, ni siquiera para decir que faltaron o que no se exploraron, aunque el texto de la sesión los mencione (regla 6b). Prevalece sobre la receta.",
+    ...na.map(t => "- " + t));
+  const sa = areasSinAbrir();
+  if (sa.length) l.push("", "## Áreas opcionales que no se abrieron", "Escriba sobre ellas solo si el texto de la sesión las trae; si no, no diga que no se exploraron (regla 6b).", sa.map(a => a.t).join("; ") + ".");
   const ex = textoExamen();
-  l.push("", "## Examen mental registrado", ex === "Aún no hay nada marcado." ? "Sin registrar." : iaAnonimizar(ex));
+  if (ex) l.push("", "## Examen mental registrado", ex === "Aún no hay nada marcado." ? "Sin registrar." : iaAnonimizar(ex));
   l.push("", "## Hipótesis elegidas por el psicólogo (en verificación)");
   if (!elegidas.length) l.push("Ninguna todavía.");
   for (const id of elegidas) {
@@ -12622,7 +12674,7 @@ function previoDe(ult, previas) {
   if (!ult) return null;
   const e = ult.estado || {}, r = e.ruta || {}, rb = RUTA.find(b => b.fijo);
   const riesgo = (rb ? rb.areas : []).map(a => {
-    const x = (r.resp || {})[a.id]; if (!x) return null;
+    const x = (r.resp || {})[a.id]; if (!x || x === "X") return null;
     const dets = x === "A" ? [] : Object.entries((r.det || {})[a.id] || {}).filter(([, v]) => v).map(([j]) => (a.det || [])[+j]?.t).filter(Boolean);
     return { t: a.t, r: etResp(a, x), alerta: x !== "A", dets };
   }).filter(Boolean);
@@ -12634,7 +12686,7 @@ function previoDe(ult, previas) {
   return {
     et: `${ult.tipo === "seguimiento" ? `seguimiento, sesión ${ult.sesion}` : "consulta inicial"} · ${fechaCorta((ult.atencion || {}).fecha)}`,
     riesgo, acordado, devolucion: (e.cierreSesion || {}).devolucion || "",
-    evolucion: ev && sa ? `Síntomas: ${etResp(sa, ev).toLowerCase()}` : "",
+    evolucion: ev && ev !== "X" && sa ? `Síntomas: ${etResp(sa, ev).toLowerCase()}` : "",
     instrumentos, impresion: (ult.impresion || []).filter(d => d.estado !== "descartada").map(d => d.t + (d.codigo ? " · " + d.codigo : "")),
     informe: String(ult.granola || "").trim(), plan: "", formulacion: ""
   };
