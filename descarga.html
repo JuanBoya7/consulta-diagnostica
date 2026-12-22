@@ -237,7 +237,6 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
         </div>
       </div>
       <div class="fila">
-        <button type="button" class="prim" id="compartir" hidden>Compartir PDF</button>
         <button type="button" class="prim" id="descargar">Descargar PDF</button>
         <button type="button" class="sec" id="imprimir">Imprimir</button>
         <button type="button" class="sec" id="salir">Cerrar</button>
@@ -286,7 +285,12 @@ function edadDe(f, en) {
 }
 const tipoEt = a => a.tipo === "seguimiento" ? `Seguimiento · sesión ${a.sesion}` : "Consulta inicial";
 
-let fb = null, datosActuales = null, pdfArchivo = null, pdfPromesa = null, html2pdfProm = null;
+let fb = null, datosActuales = null, pdfArchivo = null, pdfPromesa = null;
+// ---------- PDF de la hoja clínica (común al registro y al portal de descarga) ----------
+// html2pdf dibuja la hoja en un lienzo y lo parte en páginas. Aquí se corrige lo que hace mal:
+// la página desplazada corría el contenido y cortaba el final (la firma), y el redondeo del alto de
+// página acumulaba un desfase. Los fondos ilustrados se pintan aquí: html2canvas no los repite por página.
+let html2pdfProm = null;
 const esMovil = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
 function cargarHtml2Pdf() {
   if (window.html2pdf) return Promise.resolve(window.html2pdf);
@@ -294,65 +298,90 @@ function cargarHtml2Pdf() {
     html2pdfProm = new Promise((ok, mal) => {
       const s = document.createElement("script");
       s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js";
-      s.onload = () => window.html2pdf ? ok(window.html2pdf) : mal(new Error("No se cargó el generador de PDF."));
-      s.onerror = () => { html2pdfProm = null; mal(new Error("No se pudo cargar el generador de PDF. Verifique su conexión.")); };
+      s.onload = () => window.html2pdf ? ok(window.html2pdf) : mal(new Error("No se cargó el generador de PDF"));
+      s.onerror = () => { html2pdfProm = null; mal(new Error("No se pudo cargar el generador de PDF")); };
       document.head.appendChild(s);
     });
   }
   return html2pdfProm;
 }
-function nombrePdf(d) {
-  return (`Historia clinica - ${(d && d.paciente && d.paciente.nombre) || "Paciente"}.pdf`).replace(/[\\/:*?"<>|]/g, "-");
+// Opacidad de cada fondo, la misma de la hoja impresa.
+const FONDO_OPACIDAD = { adultos: [.8, .75], infancia: [1, .9], adolescentes: [.62, .62] };
+const cargarFondo = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
+// Pinta el fondo (lado derecho, sin deformar) multiplicado sobre la página: el texto queda intacto.
+function pintarFondo(x, img, y, ancho, alto, opacidad, arriba) {
+  const k = Math.max(ancho / img.naturalWidth, alto / img.naturalHeight), sw = ancho / k, sh = alto / k;
+  x.save();
+  x.globalCompositeOperation = "multiply"; x.globalAlpha = opacidad;
+  x.drawImage(img, img.naturalWidth - sw, arriba ? 0 : (img.naturalHeight - sh) / 2, sw, sh, 0, y, ancho, alto);
+  x.restore();
 }
-async function construirPdfArchivo(d) {
+async function hojaAPdf({ html, tema, conFondo, nombre, pie }) {
   const h2p = await cargarHtml2Pdf();
-  const tema = d.tema || "adultos";
+  const fondos = conFondo ? await Promise.all(["arriba", "abajo"].map(l => cargarFondo(`arte/fondo-${tema}-${l}.webp`))) : [null, null];
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;left:-10000px;top:0;width:740px;background:#fff;padding:0;z-index:-1";
   const cont = document.createElement("div");
   cont.className = "hoja t-" + tema;
-  cont.innerHTML = d.atenciones.map((a, i) => hojaAtencion(a, d, i > 0)).join("");
+  cont.style.cssText = "-webkit-text-size-adjust:none;text-size-adjust:none";
+  cont.innerHTML = html;
   wrap.appendChild(cont);
   document.body.appendChild(wrap);
-  const imgs = [...cont.querySelectorAll("img")].filter(i => !i.complete);
-  if (imgs.length) await Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; })));
-  // Un título no se queda solo al final de la página: va junto con lo que le sigue, si es corto.
-  for (const t of [...cont.querySelectorAll("h2, h3")].reverse()) {
-    const sig = t.nextElementSibling;
-    if (!sig || sig.offsetHeight > 300) continue;
-    const j = document.createElement("div"); j.className = "junto";
-    t.before(j); j.append(t, sig);
-  }
   try {
-    const worker = h2p().set({
+    await Promise.all([...cont.querySelectorAll("img")].map(i => i.decode().catch(() => {})));
+    // Un título no se queda solo al final de la página: va junto con lo que le sigue, si es corto.
+    for (const t of [...cont.querySelectorAll("h2, h3")].reverse()) {
+      const sig = t.nextElementSibling;
+      if (!sig || sig.offsetHeight > 300) continue;
+      const j = document.createElement("div"); j.className = "junto";
+      t.before(j); j.append(t, sig);
+    }
+    // Los celulares limitan el tamaño del lienzo (iPhone: 16,7 millones de píxeles): en historias largas baja la resolución.
+    const paginas = Math.ceil(cont.offsetHeight / 950) + cont.querySelectorAll(".atn").length;
+    const escala = esMovil() ? Math.min(2, Math.sqrt(16e6 / (726 * 950 * paginas))) : 2;
+    let w = h2p().set({
       margin: [12, 12, 16, 12],
-      filename: nombrePdf(d),
+      filename: nombre,
       image: { type: "jpeg", quality: 0.96 },
-      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false },
+      html2canvas: { scale: escala, useCORS: true, backgroundColor: "#ffffff", logging: false, scrollX: 0, scrollY: 0 },
       jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
       pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".junto", ".firma", ".inst-t", ".cierre-atencion", "tr"] }
-    }).from(cont).toPdf();
-    const pdf = await worker.get("pdf");
-    const total = pdf.internal.getNumberOfPages();
-    const w = pdf.internal.pageSize.getWidth(), h = pdf.internal.pageSize.getHeight();
-    // Los enlaces los pone html2pdf (enableLinks) ya con los saltos de página; anotarlos a mano los duplicaba corridos.
+    }).from(cont).toContainer();
+    // Medir mientras el contenedor sigue en la página: en qué hoja empieza cada atención.
+    const caja = await w.get("container"), medida = await w.get("pageSize");
+    const altoPx = medida.inner.px.height, y0 = caja.getBoundingClientRect().top;
+    const primeras = new Set([...caja.querySelectorAll(".atn")].map(a => Math.floor((a.getBoundingClientRect().top - y0 + 2) / altoPx)));
+    w = w.toCanvas();
+    const lienzo = await w.get("canvas");
+    const W = lienzo.width, H = Math.floor(W * medida.inner.ratio), altoFuente = altoPx * escala;
+    const n = Math.max(1, Math.ceil((lienzo.height - 2 * escala) / altoFuente));
+    const c = document.createElement("canvas"); c.width = W; c.height = H * n;
+    const x = c.getContext("2d");
+    x.fillStyle = "#fff"; x.fillRect(0, 0, W, c.height);
+    const [opArriba, opAbajo] = FONDO_OPACIDAD[tema] || FONDO_OPACIDAD.adultos;
+    for (let i = 0; i < n; i++) {
+      const alto = Math.min(altoFuente, lienzo.height - i * altoFuente);
+      x.drawImage(lienzo, 0, i * altoFuente, W, alto, 0, i * H, W, alto * H / altoFuente);
+      if (primeras.has(i)) { if (fondos[0]) pintarFondo(x, fondos[0], i * H, W, Math.round(W * 135 / medida.inner.width), opArriba, true); }
+      else if (fondos[1]) pintarFondo(x, fondos[1], i * H, W, H, opAbajo, false);
+    }
+    lienzo.width = lienzo.height = 0; // libera memoria en el celular
+    w = w.set({ canvas: c }).toPdf(); // los enlaces los pone html2pdf (enableLinks); no anotarlos a mano
+    const pdf = await w.get("pdf");
+    const total = pdf.internal.getNumberOfPages(), pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
     for (let i = 1; i <= total; i++) {
       pdf.setPage(i);
       pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
-      pdf.line(12, h - 12, w - 12, h - 12);
+      pdf.line(12, ph - 12, pw - 12, ph - 12);
       pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(125, 140, 145);
-      pdf.text("Historia clínica psicológica · Documento confidencial · Juan Boya Guerra, T.P. 186609", 12, h - 8.5);
-      pdf.text(`${i} / ${total}`, w - 12, h - 8.5, { align: "right" });
+      pdf.text(pie, 12, ph - 8.5);
+      pdf.text(`${i} / ${total}`, pw - 12, ph - 8.5, { align: "right" });
     }
-    const blob = pdf.output("blob");
-    return new File([blob], nombrePdf(d), { type: "application/pdf" });
+    return new File([pdf.output("blob")], nombre, { type: "application/pdf" });
   } finally {
     wrap.remove();
+    document.querySelectorAll(".html2pdf__overlay").forEach(e => e.remove());
   }
-}
-function prepararPdfEnFondo(d) {
-  pdfArchivo = null;
-  pdfPromesa = construirPdfArchivo(d).then(f => { pdfArchivo = f; return f; }).catch(() => null);
 }
 function bajarArchivo(file) {
   const url = URL.createObjectURL(file);
@@ -361,19 +390,32 @@ function bajarArchivo(file) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-function configurarBotonesPdf() {
-  const movil = esMovil();
-  const puedeCompartir = typeof navigator.share === "function";
-  if (movil && puedeCompartir) {
-    $("#compartir").hidden = false;
-    $("#compartir").className = "prim";
-    $("#descargar").className = "sec";
-    $("#imprimir").hidden = true;
-  } else {
-    $("#compartir").hidden = true;
-    $("#descargar").className = "prim";
-    $("#imprimir").hidden = false;
+// En el celular abre el menú para guardar o enviar el archivo; en el computador lo descarga.
+async function entregarPdf(file) {
+  if (esMovil() && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (err) { if (err && err.name === "AbortError") return; }
   }
+  bajarArchivo(file);
+}
+
+function nombrePdf(d) {
+  return (`Historia clinica - ${(d && d.paciente && d.paciente.nombre) || "Paciente"}.pdf`).replace(/[\\/:*?"<>|]/g, "-");
+}
+const construirPdfArchivo = d => hojaAPdf({
+  html: d.atenciones.map((a, i) => hojaAtencion(a, d, i > 0)).join(""),
+  tema: d.tema || "adultos", conFondo: d.conFondo !== false, nombre: nombrePdf(d),
+  pie: "Historia clínica psicológica · Documento confidencial · Juan Boya Guerra, T.P. 186609"
+});
+// El PDF se prepara al abrir la historia. El botón espera a que esté listo: el celular solo abre el menú
+// de guardar o enviar si el archivo ya existe en el momento del toque.
+function prepararPdf(d) {
+  const btn = $("#descargar");
+  pdfArchivo = null; btn.disabled = true; btn.textContent = "Preparando PDF…";
+  const esta = pdfPromesa = construirPdfArchivo(d).then(f => { if (esta === pdfPromesa) pdfArchivo = f; }, err => {
+    console.error(err);
+    if (esta === pdfPromesa) alert("No se pudo generar el PDF: " + ((err && err.message) || "error desconocido") + ". Revise su conexión y toque «Descargar PDF» de nuevo.");
+  }).then(() => { if (esta === pdfPromesa) { btn.disabled = false; btn.textContent = "Descargar PDF"; } });
 }
 async function iniciarFb() {
   if (fb) return fb;
@@ -484,7 +526,7 @@ function hojaAtencion(a, d, salto) {
     <div class="h-prof"><b>${esc(prof.nombre)}</b> · ${esc(prof.titulo)} · T.P. ${esc(prof.tp)}</div></div></div>`;
   h += `<h2>Datos de identificación</h2>${datosTabla(p, a)}`;
   if ((a.atencion.motivo || "").trim()) h += `<h2>${seg ? "Foco de la sesión" : "Motivo de consulta"}</h2><p class="cita">${esc(a.atencion.motivo.trim())}</p>`;
-  h += `<h2>${seg ? "Evolución (informe de la sesión)" : "Historia clínica (informe de la sesión)"}</h2>${(a.granola || "").trim() ? md(a.granola) : '<p class="nota">No se adjuntó el informe de la sesión.</p>'}`;
+  h += `<h2>${seg ? "Evolución" : "Historia clínica"}</h2>${(a.granola || "").trim() ? md(a.granola) : '<p class="nota">No se adjuntó el informe de la sesión.</p>'}`;
   h += `<h2>Examen mental</h2>${eemTabla(a.examen)}`;
   if ((a.instrumentos || []).length) h += `<h2>Instrumentos aplicados</h2>${instTarjetas(a.instrumentos)}`;
   h += `<h2>Impresión diagnóstica</h2>${impresionTabla(a)}`;
@@ -520,8 +562,8 @@ $("#frm").addEventListener("submit", async e => {
     $("#raiz").classList.add("con-resultado");
     $("#acceso").hidden = true;
     $("#resultado").hidden = false;
-    configurarBotonesPdf();
-    prepararPdfEnFondo(datos);
+    $("#imprimir").hidden = esMovil();
+    prepararPdf(datos);
   } catch {
     err.textContent = "No se encontró una historia disponible con esos datos o el enlace ya venció. Si necesitas un código nuevo, solicítalo directamente.";
   } finally {
@@ -529,58 +571,9 @@ $("#frm").addEventListener("submit", async e => {
   }
 });
 
-$("#compartir").addEventListener("click", async () => {
+$("#descargar").addEventListener("click", () => {
   if (!datosActuales) return;
-  const btn = $("#compartir");
-  // Si ya está pre-generado en memoria, compartir de inmediato para conservar el gesto de usuario en iOS/Android.
-  if (pdfArchivo) {
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [pdfArchivo] })) {
-        await navigator.share({ files: [pdfArchivo], title: `Historia clínica · ${datosActuales.paciente.nombre}`, text: "Historia clínica psicológica en PDF." });
-        return;
-      }
-      bajarArchivo(pdfArchivo); return;
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
-    }
-  }
-  btn.disabled = true; btn.textContent = "Preparando PDF…";
-  try {
-    const file = (pdfPromesa ? await pdfPromesa : null) || await construirPdfArchivo(datosActuales);
-    pdfArchivo = file;
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: `Historia clínica · ${datosActuales.paciente.nombre}`, text: "Historia clínica psicológica en PDF." });
-        btn.textContent = "Compartir PDF"; btn.disabled = false; return;
-      } catch (err) {
-        if (err && err.name === "AbortError") { btn.textContent = "Compartir PDF"; btn.disabled = false; return; }
-        // En iOS Safari el gesto puede expirar tras esperar: ofrecer toque inmediato ahora que pdfArchivo ya está listo.
-        btn.textContent = "Toca de nuevo para compartir"; btn.disabled = false; return;
-      }
-    }
-    bajarArchivo(file);
-  } catch (err) {
-    alert("No se pudo generar el PDF: " + ((err && err.message) || "intente de nuevo."));
-  } finally {
-    if (btn.textContent === "Preparando PDF…") btn.textContent = "Compartir PDF";
-    btn.disabled = false;
-  }
-});
-
-$("#descargar").addEventListener("click", async () => {
-  if (!datosActuales) return;
-  const btn = $("#descargar");
-  if (pdfArchivo) { bajarArchivo(pdfArchivo); return; }
-  btn.disabled = true; btn.textContent = "Generando PDF…";
-  try {
-    const file = (pdfPromesa ? await pdfPromesa : null) || await construirPdfArchivo(datosActuales);
-    pdfArchivo = file;
-    bajarArchivo(file);
-  } catch (err) {
-    alert("No se pudo generar el PDF: " + ((err && err.message) || "intente de nuevo."));
-  } finally {
-    btn.disabled = false; btn.textContent = "Descargar PDF";
-  }
+  if (pdfArchivo) entregarPdf(pdfArchivo); else prepararPdf(datosActuales);
 });
 
 $("#imprimir").addEventListener("click", () => {
