@@ -316,6 +316,13 @@ async function construirPdfArchivo(d) {
   document.body.appendChild(wrap);
   const imgs = [...cont.querySelectorAll("img")].filter(i => !i.complete);
   if (imgs.length) await Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; })));
+  // Un título no se queda solo al final de la página: va junto con lo que le sigue, si es corto.
+  for (const t of [...cont.querySelectorAll("h2, h3")].reverse()) {
+    const sig = t.nextElementSibling;
+    if (!sig || sig.offsetHeight > 300) continue;
+    const j = document.createElement("div"); j.className = "junto";
+    t.before(j); j.append(t, sig);
+  }
   try {
     const worker = h2p().set({
       margin: [12, 12, 16, 12],
@@ -323,28 +330,12 @@ async function construirPdfArchivo(d) {
       image: { type: "jpeg", quality: 0.96 },
       html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false },
       jsPDF: { unit: "mm", format: "letter", orientation: "portrait" },
-      pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".firma", ".inst-t", ".cierre-atencion", "tr"] }
+      pagebreak: { mode: ["css", "legacy"], before: ".salto", avoid: [".junto", ".firma", ".inst-t", ".cierre-atencion", "tr"] }
     }).from(cont).toPdf();
     const pdf = await worker.get("pdf");
     const total = pdf.internal.getNumberOfPages();
     const w = pdf.internal.pageSize.getWidth(), h = pdf.internal.pageSize.getHeight();
-    // Anotar enlaces cliqueables reales (pdf.link) sobre cada <a> del documento rasterizado.
-    const baseRect = cont.getBoundingClientRect();
-    const mmPorPx = (w - 24) / Math.max(1, baseRect.width);
-    const altoUtilMm = h - 28; // margen sup 12 + inf 16
-    for (const a of cont.querySelectorAll("a[href]")) {
-      const url = a.getAttribute("href");
-      if (!/^https?:\/\//i.test(url || "")) continue;
-      for (const r of a.getClientRects()) {
-        if (r.width < 2 || r.height < 2) continue;
-        const xMm = 12 + (r.left - baseRect.left) * mmPorPx;
-        const yTotalMm = (r.top - baseRect.top) * mmPorPx;
-        const pag = Math.min(total, Math.max(1, Math.floor(yTotalMm / altoUtilMm) + 1));
-        const yPagMm = 12 + (yTotalMm - (pag - 1) * altoUtilMm);
-        pdf.setPage(pag);
-        pdf.link(xMm, yPagMm, r.width * mmPorPx, r.height * mmPorPx, { url });
-      }
-    }
+    // Los enlaces los pone html2pdf (enableLinks) ya con los saltos de página; anotarlos a mano los duplicaba corridos.
     for (let i = 1; i <= total; i++) {
       pdf.setPage(i);
       pdf.setDrawColor(201, 214, 214); pdf.setLineWidth(0.2);
@@ -443,14 +434,15 @@ function impresionTabla(a) {
   return `<table><tr><th>Diagnóstico o afección</th><th>Código registrado</th><th>CIE-10</th><th>CIE-11</th><th>Estado</th></tr>${d.map(x => `<tr${x.principal ? ' class="principal"' : ""}><td>${esc(x.t)}${x.principal ? " (principal)" : ""}${x.criterios ? `<br><span class="nota">Criterios verificados: ${esc(x.criterios)}</span>` : ""}</td><td>${esc(x.codigo)}</td><td>${esc(x.cie10)}</td><td>${esc(x.cie11)}</td><td>${esc(ESTADO_ET[x.estado] || x.estado)}</td></tr>`).join("")}</table>`;
 }
 function instTarjetas(lista) {
-  const mezcla = (k, n) => `color-mix(in srgb, var(--acento) ${Math.round(18 + 70 * (n > 1 ? k / (n - 1) : 1))}%, #ffffff)`;
+  // Opacidad sobre blanco y no color-mix(): el generador del PDF (html2canvas) no lo entiende y falla.
+  const mezcla = (k, n) => (.18 + .7 * (n > 1 ? k / (n - 1) : 1)).toFixed(2);
   const barra = e => {
     const rg = e.rangos, ult = rg[rg.length - 1], pen = rg[rg.length - 2];
     const ini = rg[0][0], fin = ult[1] !== null ? ult[1] : ult[0] + (pen[1] - pen[0]), largo = Math.max(1, fin - ini + 1);
     const ancho = ([x, y]) => ((y !== null ? y : fin) - x + 1) / largo * 100;
     const pos = Math.max(2, Math.min(98, (Math.min(Number(e.v), fin) - ini + .5) / largo * 100));
     return `<div><div class="bandas-m"><i style="left:${pos}%">${esc(String(e.v).replace(".", ","))}</i></div>
-      <div class="bandas">${rg.map((b, k) => `<span style="width:${ancho(b)}%;background:${mezcla(k, rg.length)}"></span>`).join("")}</div>
+      <div class="bandas" style="background:#fff">${rg.map((b, k) => `<span style="width:${ancho(b)}%;background:var(--acento);opacity:${mezcla(k, rg.length)}"></span>`).join("")}</div>
       <div class="bandas-et">${rg.map(b => `<span style="width:${ancho(b)}%">${esc(b[2].split(":")[0])}</span>`).join("")}</div></div>`;
   };
   return lista.map(x => `<div class="inst-t"><div class="inst-cab"><div><span class="inst-sig">${esc(x.sigla)}</span>${x.alerta ? '<span class="inst-al">Alerta</span>' : ""}<div class="inst-tit">${esc(x.titulo || "")}</div></div>
