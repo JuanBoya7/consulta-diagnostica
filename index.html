@@ -441,7 +441,7 @@ body.en-sesion .marco{display:none}
     <div class="caja">
       <div id="ia-servidor" hidden>
         <label class="meta ia-consent"><input type="checkbox" id="ia-consent"> Consentimiento informado para transcribir la sesión (el audio se procesa en este equipo y se borra al terminar) y procesar el texto anonimizado</label>
-        <div class="ia-botones"><button type="button" class="prim" id="ia-grabar" disabled>● Transcribir</button><button type="button" class="sec" id="ia-pausar" hidden>Pausar</button><button type="button" class="sec" id="ia-subir" disabled>Subir audio</button><span class="ia-reloj" id="ia-reloj"></span></div>
+        <div class="ia-botones"><button type="button" class="prim" id="ia-grabar" disabled>● Transcribir</button><button type="button" class="sec" id="ia-pausar" hidden>Pausar</button><button type="button" class="sec" id="ia-subir" disabled>Subir audio</button><button type="button" class="sec" id="ia-reintentar" hidden>Recuperar la transcripción</button><span class="ia-reloj" id="ia-reloj"></span></div>
         <p class="meta" id="ia-estado"></p>
       </div>
       <div class="ia-botones"><button type="button" class="sec" id="ia-cargar">Cargar transcripción</button><button type="button" class="sec" id="ia-respuesta">Cargar respuesta</button></div>
@@ -488,6 +488,7 @@ body.en-sesion .marco{display:none}
   <button type="button" class="sec" id="quitar-todo" hidden>Quitar hipótesis</button>
   <button type="button" class="sec" id="nueva">Nueva consulta</button>
   <span class="meta" id="copiado"></span>
+  <span class="meta" id="borrador-et"></span>
   <div class="faltan" id="faltan" hidden></div>
 </div>
 <dialog class="dlg" id="dlg-consent" aria-labelledby="dlg-consent-t">
@@ -9865,6 +9866,8 @@ $("#tarjetas").addEventListener("change", e => {
 });
 $("#quitar-todo").addEventListener("click", () => { elegidas.splice(0); for (const k in marcas) delete marcas[k]; buscar(); pintar(); pintarRuta(); });
 $("#nueva").addEventListener("click", () => {
+  const ocupada = typeof iaOcupada === "function" && iaOcupada();
+  if (ocupada) { avisoEmergente(ocupada, "alerta"); return; }
   if (!confirm("¿Borrar todo lo marcado (ruta, examen mental e hipótesis) para empezar una consulta nueva?")) return;
   reiniciarConsulta();
 });
@@ -11278,6 +11281,33 @@ const Almacen = (() => {
     });
   }
 
+  // ---------- Borradores de la consulta (solo en este navegador, cifrados; 2026-12-22) ----------
+  // Con el registro abierto se cifran con su clave (recuperarlos pide la contraseña); si aún no se ha
+  // abierto, con una clave propia de este navegador que no se puede extraer. Fuera del cifrado solo
+  // queda la hora y el tipo de atención.
+  async function borradorGuardar(id, tipo, obj) {
+    let k = clave, propia = null;
+    if (!k) k = propia = ((await cfg("borrador:" + id)) || {}).propia || await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    await cfg("borrador:" + id, { id, tipo, fecha: Date.now(), propia, ct: await cifrar(obj, k) });
+  }
+  async function borradorLista() {
+    const db = await bd();
+    return new Promise((ok, mal) => {
+      const r = db.transaction("cfg", "readonly").objectStore("cfg").getAll(IDBKeyRange.bound("borrador:", "borrador;", false, true));
+      r.onsuccess = () => ok(r.result.map(({ id, tipo, fecha }) => ({ id, tipo, fecha })).sort((a, b) => b.fecha - a.fecha)); r.onerror = () => mal(r.error);
+    });
+  }
+  async function borradorLeer(id) {
+    const b = await cfg("borrador:" + id); if (!b) return null;
+    if (!b.propia) await desbloquear();
+    try { return await descifrar(b.ct, b.propia || clave); }
+    catch { throw new Error("este borrador se cifró con la contraseña de otro registro"); }
+  }
+  async function borradorBorrar(id) {
+    const db = await bd();
+    return new Promise((ok, mal) => { const tx = db.transaction("cfg", "readwrite"); tx.objectStore("cfg").delete("borrador:" + id); tx.oncomplete = () => ok(); tx.onerror = () => mal(tx.error); });
+  }
+
   function cerrar() { clave = null; claveMeta = null; }
   const nombreCarpeta = () => modo === "nube" ? `Nube (${(usuario && usuario.email) || "Firebase"})` : (carpeta ? carpeta.name : "");
   const modoActual = () => modo;
@@ -11285,6 +11315,7 @@ const Almacen = (() => {
   return {
     soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, modoActual,
     nuevoId, guardar, listar, leer, borrar, exportarRespaldo, importarRespaldo,
+    borradorGuardar, borradorLista, borradorLeer, borradorBorrar,
     publicarEntrega, estadoEntrega, revocarEntrega,
     _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { modo = "local"; carpeta = c; clave = k; } }
   };
@@ -11581,6 +11612,19 @@ function iaFormulacionTexto() {
   const f = ia.resp.formulacion || {};
   return IA_FORM.map(([k, et]) => [et, iaReidentificar(f[k] || "").trim()]).filter(([, t]) => t).map(([et, t]) => `${et}: ${t}`).join("\n\n");
 }
+// Motivo, escolaridad y ocupación que propone Claude, solo para los campos que siguen vacíos (2026-12-22).
+// El psicólogo los confirma con un clic; en un seguimiento los datos del paciente se editan en el registro.
+function iaDatosPropuestos() {
+  const d = (ia.resp || {}).datos || {}, seg = modo === "seguimiento";
+  return [["at", "motivo", seg ? "Foco de la sesión" : "Motivo de consulta"], ...(seg ? [] : [["pac", "escolaridad", "Escolaridad"], ["pac", "ocupacion", "Ocupación"]])]
+    .map(([pref, k, et]) => ({ pref, k, et, v: iaReidentificar(d[k] || "").trim() }))
+    .filter(x => x.v && !String((x.pref === "at" ? atencion : paciente)[x.k] || "").trim());
+}
+function iaUsarDatos(k) {
+  for (const x of iaDatosPropuestos()) if (!k || x.k === k) (x.pref === "at" ? atencion : paciente)[x.k] = x.v;
+  sucio = true; pintarDatos(); pintarFaltantes(); iaPintarPropuesta();
+}
+$("#datos").addEventListener("click", e => { const b = e.target.closest("[data-ia-dato]"); if (b) iaUsarDatos(b.dataset.iaDato); });
 function iaPintarPropuesta() {
   const r = ia.resp;
   if (!r) { $("#ia-propuesta").innerHTML = ""; return; }
@@ -11588,6 +11632,8 @@ function iaPintarPropuesta() {
   let h = `<p class="meta">${esc(iaNombreModelo(r))} · ${esc((r.generado || "").replace("T", " "))}</p>`;
   if (r.solicitud && ia.sid && r.solicitud !== ia.sid) h += `<p class="meta" style="color:var(--rojo)">Esta respuesta no corresponde a la última solicitud guardada en esta página.</p>`;
   if (!ia.mapa.size) h += `<p class="meta">Las etiquetas ([PACIENTE]…) quedan tal cual: la tabla de reemplazos se pierde al recargar la página.</p>`;
+  const datos = iaDatosPropuestos();
+  if (datos.length) h += `<h4>Datos de la atención</h4><ul>${datos.map(d => `<li>${esc(d.et)}: ${esc(d.v)}</li>`).join("")}</ul><button type="button" class="prim" data-ia-datos>Usar estos datos</button>`;
   h += `<h4>Riesgo</h4><div class="texto">${esc(iaReidentificar(r.riesgo))}</div>`;
   h += `<h4>Informe de la sesión</h4><div class="texto">${esc(iaReidentificar(r.informe))}</div><button type="button" class="sec" data-ia-usar="informe">Usar en el informe de la sesión</button>`;
   h += `<h4>Formulación del caso</h4><div class="texto">${IA_FORM.map(([k, et]) => `<strong>${et}.</strong> ${esc(iaReidentificar((r.formulacion || {})[k]))}`).join("\n\n")}</div><button type="button" class="sec" data-ia-usar="formulacion">Usar en la formulación del caso</button>`;
@@ -11622,6 +11668,7 @@ function iaGuardada() {
 // Sin la lista de planes del catálogo en las tarjetas: el plan sale a medida de la propuesta.
 document.head.insertAdjacentHTML("beforeend", "<style>.planes-det,#planes-directos{display:none}</style>");
 function reiniciarIA() {
+  ia.pendiente = false; $("#ia-reintentar").hidden = true;
   ia.mapa.clear(); ia.editado = false; ia.sid = ""; ia.resp = null; ia.catalogo = []; ia.planUsado = null; iaRecs = []; iaPlanDoc = null; iaPintarPlanDoc();
   iaAcuerdosVivo.clear(); iaRecsClaude = [];
   if ($("#ia-espera")) { $("#ia-espera").innerHTML = ""; $("#ia-espera").hidden = true; }
@@ -11667,6 +11714,7 @@ $("#ia-respuesta").addEventListener("click", async () => {
 });
 $("#ia-propuesta").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.iaDatos != null) return iaUsarDatos();
   if (b.dataset.iaUsar === "informe") {
     const g = $("#granola");
     if (g.value.trim() && !confirm("El informe de la sesión ya tiene texto. ¿Reemplazarlo?")) return;
@@ -11963,16 +12011,25 @@ function iaPintarReloj() {
   const s = Math.floor((ia.acumulado + (ia.rec?.state === "recording" ? Date.now() - ia.inicio : 0)) / 1000);
   $("#ia-reloj").textContent = ia.rec ? `${ia.rec.state === "paused" ? "En pausa · " : "● "}${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : "";
 }
+// Mientras graba, transcribe o espera a Claude, lo que llegue es de este paciente: no se cambia de consulta.
+function iaOcupada() {
+  return ia.rec ? "Hay una transcripción en curso. Termínela antes de cambiar de paciente."
+    : ia.transcribiendo ? "Se está terminando la transcripción de este paciente. Espere a que quede lista."
+    : ia.enEspera ? "Claude está preparando la propuesta de este paciente. Espere a que llegue." : "";
+}
 async function iaTranscribir() {
+  ia.transcribiendo = true; ia.pendiente = true; $("#ia-reintentar").hidden = true;
   try {
     const { trabajo } = await iaApi(`/api/transcribir?sesion=${encodeURIComponent(ia.sesion)}`);
     const r = await iaSeguir(trabajo);
     if (!r.texto.trim()) { iaEstado("No se reconoció habla en el audio. Revise el micrófono elegido en el navegador."); return; }
-    $("#ia-trans").value = r.texto; ia.editado = false; iaRehacer();
+    $("#ia-trans").value = r.texto; ia.editado = false; iaRehacer(); ia.pendiente = false; sucio = true;
     iaEstado("Transcripción lista y anonimizada. Revise el texto y envíelo a Claude.");
     irA("ia-anon", "entrevista");
-  } catch (e) { iaEstado("No se pudo transcribir (el audio se conserva hasta que la transcripción termine bien): " + e.message); }
+  } catch (e) { iaEstado("No se pudo transcribir (el audio se conserva hasta que la transcripción termine bien): " + e.message); $("#ia-reintentar").hidden = false; }
+  finally { ia.transcribiendo = false; }
 }
+$("#ia-reintentar").addEventListener("click", iaTranscribir);
 // Mientras se transcribe en vivo: hasta qué minuto va el texto.
 async function iaParcial() {
   if (!ia.rec || ia.rec.state !== "recording") return;
@@ -12010,7 +12067,7 @@ async function iaIniciarGrabacion() {
   ia.rec.onstop = async () => {
     ia.flujo.getTracks().forEach(t => t.stop());
     clearInterval(ia.reloj); clearInterval(ia.parcial); ia.despierto?.release?.(); ia.despierto = null;
-    ia.rec = null; iaBotones(); iaPintarReloj();
+    ia.rec = null; ia.transcribiendo = true; ia.pendiente = true; iaBotones(); iaPintarReloj();
     iaEstado("Terminando la transcripción…");
     await ia.cola;
     iaTranscribir();
@@ -12126,6 +12183,7 @@ function iaVolcar(sinScroll) {
     iaRecsClaude = (r.planes[0].recomendaciones || []).map(t => iaReidentificar(t).trim()).filter(Boolean);
     iaSincronizarAcuerdosVivo();
   }
+  if (!$("#datos").contains(document.activeElement)) pintarDatos(); // muestra lo propuesto junto a cada campo vacío
   mensaje("La propuesta quedó en los campos: revise y edite antes de guardar.");
   if (!sinScroll) irA("s-granola", "entrevista");
 }
@@ -12267,6 +12325,7 @@ function pintarDatos() {
   html += `<div class="datos-grid" style="margin-top:10px">${CAMPOS_AT.map(c => campoHtml(c, atencion, "at")).join("")}</div>
     <div class="campo oblig" style="margin-top:10px"><label for="at-motivo">${seg ? "Foco de la sesión" : "Motivo de consulta (en sus palabras)"}</label><textarea id="at-motivo" data-at="motivo" rows="3">${esc(atencion.motivo || "")}</textarea></div>`;
   $("#datos").innerHTML = html;
+  for (const x of iaDatosPropuestos()) $(`#${x.pref}-${x.k}`)?.insertAdjacentHTML("afterend", `<button type="button" class="sug" data-ia-dato="${x.k}" style="margin-top:6px;text-align:left">Usar: ${esc(x.v)}</button>`);
 }
 $("#datos").addEventListener("input", e => {
   const i = e.target;
@@ -12427,11 +12486,12 @@ $("#guardar").addEventListener("click", async () => {
       fecha: atencion.fecha, guardado: new Date().toISOString(), pob: pob(), edadRango: reg.edadRango,
       ...(typeof iaPlanDocGuardar === "function" ? iaPlanDocGuardar() : {}),
       texto: $("#plan-texto").value.trim(), formulacion: $("#formulacion-texto").value.trim() });
-    sucio = false;
+    sucio = false; borradorQuitar();
     avisoGuardar(`Guardado en el registro (${Almacen.nombreCarpeta()}).`);
   } catch (e) { console.error(e); avisoGuardar("No se pudo guardar: " + e.message); }
 });
 function reiniciarLocal() {
+  borradorQuitar();
   reiniciarTareas();
   reiniciarIA();
   intento = false;
@@ -12541,6 +12601,7 @@ function pintarListaSeg() {
     : `<p class="meta">${segPacientes.length ? "Sin resultados." : "Aún no hay pacientes en el registro."}</p>`;
 }
 $("#seg-abrir").addEventListener("click", async () => {
+  if (iaOcupada()) { avisoEmergente(iaOcupada(), "alerta"); return; }
   if (sucio && !confirm("Hay cambios sin guardar en esta consulta. ¿Descartarlos y abrir un seguimiento?")) return;
   try { await Almacen.desbloquear(); } catch { return; }
   const [ps, ats] = await Promise.all([Almacen.listar("pacientes"), Almacen.listar("atenciones")]);
@@ -12559,13 +12620,91 @@ $("#dlg-seg").addEventListener("click", e => {
   const b = e.target.closest("[data-seg]"); if (!b) return;
   $("#dlg-seg").close(); abrirSeguimiento(b.dataset.seg);
 });
+// ---------- Borrador automático (pedido del docente, 2026-12-22) ----------
+// Cada 5 s, si hubo cambios, la consulta en curso queda cifrada en este navegador; se borra al guardar o
+// al empezar otra. Al abrir la página se ofrece recuperar lo que no se alcanzó a guardar.
+const BORRADOR_TEXTOS = ["granola", "imp-obs", "plan-texto", "formulacion-texto", "devolucion-texto", "recomendaciones-libres", "ia-trans", "ia-anon", "ia-ocultar"];
+const BORRADOR_DIAS = 7;
+let borradorId = null, borradorUltimo = "", borradorCola = Promise.resolve();
+function borradorEstado() {
+  return { v: 1, modo, pob: pob(), edad: $("#edad").value, esc: $("#esc").value, paciente, atencion, pacienteGuardado, sesion, atencionId,
+    elegidas, marcas, ruta, eem: Object.fromEntries(Object.entries(eem).map(([k, s]) => [k, [...s]])), eemTocado: [...eemTocado], eemRevisado, imp,
+    instAplicados, tareasElegidas, acuerdosSesion: [...acuerdosSesion], acuerdosPrevios: [...acuerdosPrevios], segPrevio,
+    textos: Object.fromEntries(BORRADOR_TEXTOS.map(id => [id, $("#" + id).value])),
+    ia: { sid: ia.sid, sesion: ia.sesion, editado: ia.editado, mapa: [...ia.mapa], resp: ia.resp, planUsado: ia.planUsado ?? null, pendiente: !!(ia.rec || ia.pendiente), consent: $("#ia-consent").checked },
+    acuerdosVivo: [...iaAcuerdosVivo], recs: iaRecs, recsClaude: iaRecsClaude, planDoc: iaPlanDoc };
+}
+// Mientras la pestaña está abierta retiene este candado: así otra pestaña no ofrece su borrador.
+function borradorTomar(id) { borradorId = id; navigator.locks?.request("borrador:" + id, () => new Promise(() => {})); }
+function borradorGuardar() {
+  if (!sucio) return;
+  borradorCola = borradorCola.then(async () => {
+    if (!sucio) return;
+    const e = borradorEstado(), t = JSON.stringify(e);
+    if (t === borradorUltimo) return;
+    if (!borradorId) borradorTomar(Almacen.nuevoId("b"));
+    await Almacen.borradorGuardar(borradorId, modo, e);
+    borradorUltimo = t;
+    if (sucio) $("#borrador-et").textContent = "Borrador " + new Date().toTimeString().slice(0, 5);
+  }).catch(err => { console.error(err); $("#borrador-et").textContent = "No se pudo guardar el borrador"; });
+}
+function borradorQuitar() {
+  const id = borradorId; borradorId = null; borradorUltimo = ""; $("#borrador-et").textContent = "";
+  if (id) borradorCola = borradorCola.then(() => Almacen.borradorBorrar(id)).catch(console.error);
+}
+setInterval(borradorGuardar, 5000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) borradorGuardar(); });
+function borradorPoner(e) {
+  reiniciarConsulta();
+  const copiar = (dest, o) => { for (const k in dest) delete dest[k]; Object.assign(dest, o); };
+  document.querySelector(`input[name=pob][value=${e.pob}]`).checked = true;
+  modo = e.modo; paciente = e.paciente; atencion = e.atencion; pacienteGuardado = e.pacienteGuardado; sesion = e.sesion; atencionId = e.atencionId;
+  segPrevio = e.segPrevio;
+  elegidas.splice(0, elegidas.length, ...e.elegidas.filter(id => H[id]));
+  copiar(marcas, e.marcas); copiar(tareasElegidas, e.tareasElegidas); copiar(imp, e.imp);
+  for (const k of ["resp", "det", "chk", "manual"]) copiar(ruta[k], e.ruta[k]);
+  copiar(eem, Object.fromEntries(Object.entries(e.eem).map(([k, l]) => [k, new Set(l)])));
+  e.eemTocado.forEach(x => eemTocado.add(x)); eemRevisado = e.eemRevisado;
+  instAplicados = e.instAplicados; e.acuerdosSesion.forEach(x => acuerdosSesion.add(x)); e.acuerdosPrevios.forEach(x => acuerdosPrevios.add(x));
+  for (const id of BORRADOR_TEXTOS) $("#" + id).value = e.textos[id] || "";
+  const { mapa, pendiente, consent, ...resto } = e.ia;
+  Object.assign(ia, resto); ia.mapa.clear(); mapa.forEach(([k, v]) => ia.mapa.set(k, v)); ia.pendiente = pendiente; $("#ia-consent").checked = consent;
+  e.acuerdosVivo.forEach(([k, v]) => iaAcuerdosVivo.set(k, v)); iaRecs = e.recs; iaRecsClaude = e.recsClaude; iaPlanDoc = e.planDoc;
+  prepararFiltros(); $("#esc").value = e.esc; $("#edad").value = e.edad;
+  pintarDatos(); actualizarRuta(); pintarImpresion(); pintarInstrumentos(); pintarAcuerdos(); pintarRecomendaciones(); iaPintarPlanDoc(); iaPintarCandidatos(); iaPintarPropuesta(); pintarAnterior(); pintarFaltantes();
+  $("#ia-reintentar").hidden = !pendiente;
+  if (pendiente) iaEstado("La transcripción quedó sin terminar. Con «Recuperar la transcripción» se retoma el audio que alcanzó a llegar.");
+  sucio = true;
+}
+async function borradorOfrecer() {
+  const vivos = new Set(((await navigator.locks?.query())?.held || []).map(l => l.name)), lista = [];
+  for (const b of await Almacen.borradorLista()) {
+    if (vivos.has("borrador:" + b.id)) continue;
+    if (Date.now() - b.fecha > BORRADOR_DIAS * 86400000) await Almacen.borradorBorrar(b.id); else lista.push(b);
+  }
+  if (!lista.length) return;
+  const d = document.createElement("dialog"); d.id = "dlg-borrador"; d.className = $("#dlg-seg").className; document.body.appendChild(d);
+  const cuando = f => new Date(f).toLocaleString("es-CO", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
+  d.innerHTML = `<h3 style="color:var(--accent-dark)">${lista.length > 1 ? "Consultas" : "Consulta"} sin guardar</h3>${lista.map(b => `<div data-b="${b.id}" style="margin:12px 0"><p style="margin:0 0 6px">${b.tipo === "seguimiento" ? "Seguimiento" : "Consulta inicial"} · ${esc(cuando(b.fecha))}</p><button type="button" class="prim" data-que="si">Recuperar</button> <button type="button" class="sec" data-que="no">Descartar</button></div>`).join("")}<p class="meta" data-err></p><button type="button" class="sec" data-que="luego">Ahora no</button>`;
+  d.addEventListener("click", async ev => {
+    const b = ev.target.closest("[data-que]"); if (!b) return;
+    if (b.dataset.que === "luego") return d.close();
+    const fila = b.closest("[data-b]"), id = fila.dataset.b;
+    if (b.dataset.que === "no") { if (!confirm("¿Descartar esta consulta sin guardar? No se puede deshacer.")) return; await Almacen.borradorBorrar(id); fila.remove(); if (!d.querySelector("[data-b]")) d.close(); return; }
+    if (sucio && !confirm("Hay cambios sin guardar en esta consulta. ¿Reemplazarlos por el borrador?")) return;
+    try { const e = await Almacen.borradorLeer(id); if (!e) throw new Error("ya no está"); borradorPoner(e); borradorTomar(id); d.close(); avisoEmergente("Consulta recuperada.", "ok"); }
+    catch (err) { d.querySelector("[data-err]").textContent = "No se pudo recuperar: " + err.message; }
+  });
+  d.showModal();
+}
 pintarDatos();
 // #seg=<id> abre el seguimiento; con &ms=1 (enlaces del registro) entra directo al modo sesión.
 const segId = (location.hash.match(/^#seg=([\w-]+)/) || [])[1], segSesion = /[#&]ms=1(&|$)/.test(location.hash);
 
 prepararFiltros();
 
-if (segId) cargarSeguimiento(segId).then(ok => { if (ok && segSesion) { sucio = false; entrarSesion(); } });
+if (segId) cargarSeguimiento(segId).then(ok => { if (ok && segSesion) { sucio = false; entrarSesion(); } }).catch(console.error).finally(borradorOfrecer);
+else borradorOfrecer().catch(console.error);
 
 </script>
 </body>

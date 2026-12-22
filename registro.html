@@ -649,6 +649,33 @@ const Almacen = (() => {
     });
   }
 
+  // ---------- Borradores de la consulta (solo en este navegador, cifrados; 2026-12-22) ----------
+  // Con el registro abierto se cifran con su clave (recuperarlos pide la contraseña); si aún no se ha
+  // abierto, con una clave propia de este navegador que no se puede extraer. Fuera del cifrado solo
+  // queda la hora y el tipo de atención.
+  async function borradorGuardar(id, tipo, obj) {
+    let k = clave, propia = null;
+    if (!k) k = propia = ((await cfg("borrador:" + id)) || {}).propia || await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    await cfg("borrador:" + id, { id, tipo, fecha: Date.now(), propia, ct: await cifrar(obj, k) });
+  }
+  async function borradorLista() {
+    const db = await bd();
+    return new Promise((ok, mal) => {
+      const r = db.transaction("cfg", "readonly").objectStore("cfg").getAll(IDBKeyRange.bound("borrador:", "borrador;", false, true));
+      r.onsuccess = () => ok(r.result.map(({ id, tipo, fecha }) => ({ id, tipo, fecha })).sort((a, b) => b.fecha - a.fecha)); r.onerror = () => mal(r.error);
+    });
+  }
+  async function borradorLeer(id) {
+    const b = await cfg("borrador:" + id); if (!b) return null;
+    if (!b.propia) await desbloquear();
+    try { return await descifrar(b.ct, b.propia || clave); }
+    catch { throw new Error("este borrador se cifró con la contraseña de otro registro"); }
+  }
+  async function borradorBorrar(id) {
+    const db = await bd();
+    return new Promise((ok, mal) => { const tx = db.transaction("cfg", "readwrite"); tx.objectStore("cfg").delete("borrador:" + id); tx.oncomplete = () => ok(); tx.onerror = () => mal(tx.error); });
+  }
+
   function cerrar() { clave = null; claveMeta = null; }
   const nombreCarpeta = () => modo === "nube" ? `Nube (${(usuario && usuario.email) || "Firebase"})` : (carpeta ? carpeta.name : "");
   const modoActual = () => modo;
@@ -656,6 +683,7 @@ const Almacen = (() => {
   return {
     soportado, desbloquear, listo, cerrar, elegirCarpeta, nombreCarpeta, modoActual,
     nuevoId, guardar, listar, leer, borrar, exportarRespaldo, importarRespaldo,
+    borradorGuardar, borradorLista, borradorLeer, borradorBorrar,
     publicarEntrega, estadoEntrega, revocarEntrega,
     _prueba: { derivar, cifrar, descifrar, poner: (c, k) => { modo = "local"; carpeta = c; clave = k; } }
   };
