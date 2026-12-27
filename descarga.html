@@ -137,6 +137,10 @@ button{font:inherit;border:0;border-radius:10px;padding:11px 18px;cursor:pointer
 .hoja h3{font-size:10px;margin:8px 0 2px;color:#16232b;break-after:avoid}
 .hoja p,.hoja li{font-size:9.5px;line-height:1.42;margin:0 0 3px}
 .hoja ul{margin:0 0 4px;padding-left:14px}
+.hoja .fichas-tarea li{margin-bottom:9px}
+.hoja .fbs{display:block;margin-top:4px}
+.hoja .fichas-tarea a.fb{display:inline-block;margin-right:10px;padding:3px 11px 4px;border:1px solid #134349;border-radius:5px;background:#fff;color:#134349;font-weight:700;text-decoration:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.hoja .fichas-tarea a.fb-lleno{background:#134349;color:#fff}
 .hoja table{width:100%;border-collapse:collapse;margin:2px 0 6px;background:rgba(255,255,255,.88)}
 .hoja th,.hoja td{border:0.6px solid var(--linea);padding:3px 6px;text-align:left;vertical-align:top;font-size:9px}
 .hoja th{background:var(--suave);font-weight:700;color:var(--acento-osc)}
@@ -293,14 +297,16 @@ let fb = null, datosActuales = null, pdfArchivo = null, pdfPromesa = null;
 // de un renglón o de una tarjeta. Los fondos ilustrados se pintan aquí: html2canvas no los repite por página.
 let html2pdfProm = null;
 // Enlace de una ficha para el paciente, a partir de la dirección de su PDF (la que guardan las entregas).
-// Las que se llenan van a ficha.html, que en el celular abre la ficha para llenar y en el computador el PDF.
+// Las que se llenan van a ficha.html; «ver=1» abre la versión en línea en cualquier equipo.
+// Cada opción es un botón aparte: escritas seguidas parecían un solo enlace (Juan, 2026-12-27).
 // Las guías y los guiones («guia-…», «guion-…») se leen: siguen en PDF.
 const seLlena = url => !/\/(?:guia|guion)-[a-z0-9-]+\.pdf$/.test(url);
 const enlaceFicha = url => seLlena(url)
-  ? url.replace(/fichas(-infancia)?\/([a-z0-9-]+)\.pdf$/, (_, inf, k) => "ficha.html?f=" + k + (inf ? "&g=infancia" : "")) : url;
-const enlacesFicha = f => seLlena(f.url)
-  ? `<a href="${esc(enlaceFicha(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a> (<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">en PDF</a>)`
-  : `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)} (PDF)</a>`;
+  ? url.replace(/fichas(-infancia)?\/([a-z0-9-]+)\.pdf$/, (_, inf, k) => "ficha.html?f=" + k + (inf ? "&g=infancia" : "") + "&ver=1") : url;
+const botonFicha = (url, texto, clase) => `<a class="fb ${clase}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${texto}</a>`;
+const enlacesFicha = f => `<b>${esc(f.t)}</b>${f.uso ? " · " + esc(f.uso) : ""}<span class="fbs">` + (seLlena(f.url)
+  ? botonFicha(enlaceFicha(f.url), "Llenar en línea", "fb-lleno") + botonFicha(f.url, "Imprimir PDF", "")
+  : botonFicha(f.url, "Abrir PDF", "")) + "</span>";
 const esMovil = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
 function cargarHtml2Pdf() {
   if (window.html2pdf) return Promise.resolve(window.html2pdf);
@@ -634,7 +640,7 @@ function fichasTareaHtml(a) {
   }
   if (!fichas.size) return "";
   return '<div class="fichas-tarea"><h3>Fichas y recursos para la tarea</h3><ul>' +
-    [...fichas.values()].map(f => `<li>${enlacesFicha(f)}${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
+    [...fichas.values()].map(f => `<li>${enlacesFicha(f)}</li>`).join("") + '</ul></div>';
 }
 function pintarRecursosDescargables(datos) {
   const box = $("#recursos-box"); if (!box) return;
