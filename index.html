@@ -11853,7 +11853,7 @@ const IA_TIPO_FICHA = { registro: "ficha de registro", guia: "guía de procedimi
 // Las fichas se abren en su versión en línea (ficha.html, la herramienta que se usa con los pacientes);
 // el PDF queda como enlace secundario. Siempre en pestaña nueva para no salir de la consulta.
 const IA_FICHA_WEB = "https://juanboya7.github.io/seminario-clinico/ficha.html";
-const iaUrlFichaWeb = (k, poblacion) => `${IA_FICHA_WEB}?g=${poblacion === "infancia" ? "infancia" : "adultos"}&f=${encodeURIComponent(k)}`;
+const iaUrlFichaWeb = (k, poblacion) => `${IA_FICHA_WEB}?g=${poblacion === "infancia" ? "infancia" : "adultos"}&f=${encodeURIComponent(k)}&ver=1`;
 const iaEnlacesFicha = f => `<a href="${esc(iaUrlFichaWeb(f.k, pob()))}" target="_blank" rel="noopener">${esc(f.t)}</a> <a class="meta" href="${esc(f.url)}" target="_blank" rel="noopener">(PDF)</a>`;
 // En el plan guardado, la guía se enlaza a la versión publicada (los enlaces locales no sirven en el PDF).
 const IA_GUIA_WEB = { adultos: "https://juanboya7.github.io/seminario-clinico/planes-intervencion.html", infancia: "https://juanboya7.github.io/seminario-clinico/planes-infancia.html" };

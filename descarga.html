@@ -292,6 +292,15 @@ let fb = null, datosActuales = null, pdfArchivo = null, pdfPromesa = null;
 // la página desplazada corría el contenido y cortaba el final (la firma), y las hojas se partían a mitad
 // de un renglón o de una tarjeta. Los fondos ilustrados se pintan aquí: html2canvas no los repite por página.
 let html2pdfProm = null;
+// Enlace de una ficha para el paciente, a partir de la dirección de su PDF (la que guardan las entregas).
+// Las que se llenan van a ficha.html, que en el celular abre la ficha para llenar y en el computador el PDF.
+// Las guías y los guiones («guia-…», «guion-…») se leen: siguen en PDF.
+const seLlena = url => !/\/(?:guia|guion)-[a-z0-9-]+\.pdf$/.test(url);
+const enlaceFicha = url => seLlena(url)
+  ? url.replace(/fichas(-infancia)?\/([a-z0-9-]+)\.pdf$/, (_, inf, k) => "ficha.html?f=" + k + (inf ? "&g=infancia" : "")) : url;
+const enlacesFicha = f => seLlena(f.url)
+  ? `<a href="${esc(enlaceFicha(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.t)}</a> (<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">en PDF</a>)`
+  : `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)} (PDF)</a>`;
 const esMovil = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
 function cargarHtml2Pdf() {
   if (window.html2pdf) return Promise.resolve(window.html2pdf);
@@ -625,7 +634,7 @@ function fichasTareaHtml(a) {
   }
   if (!fichas.size) return "";
   return '<div class="fichas-tarea"><h3>Fichas y recursos para la tarea</h3><ul>' +
-    [...fichas.values()].map(f => `<li><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(f.t)} (Descargar PDF)</a>${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
+    [...fichas.values()].map(f => `<li>${enlacesFicha(f)}${f.uso ? ' · ' + esc(f.uso) : ''}</li>`).join("") + '</ul></div>';
 }
 function pintarRecursosDescargables(datos) {
   const box = $("#recursos-box"); if (!box) return;
@@ -636,7 +645,7 @@ function pintarRecursosDescargables(datos) {
     for (const t of a.tareasIniciales || []) if (t?.ficha?.t && okUrl(t.ficha.url) && !fichas.has(t.ficha.url)) fichas.set(t.ficha.url, t.ficha);
   }
   if (!fichas.size) { box.hidden = true; box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="rec-barra-tit">Fichas y plantillas descargables</div><div class="rec-chips">${[...fichas.values()].map(f => `<a class="rec-chip" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" download>↓ ${esc(f.t)} (PDF)</a>`).join("")}</div>`;
+  box.innerHTML = `<div class="rec-barra-tit">Fichas para su proceso</div><div class="rec-chips">${[...fichas.values()].map(f => seLlena(f.url) ? `<a class="rec-chip" href="${esc(enlaceFicha(f.url))}" target="_blank" rel="noopener noreferrer">✎ ${esc(f.t)}</a>` : `<a class="rec-chip" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" download>↓ ${esc(f.t)} (PDF)</a>`).join("")}</div>`;
   box.hidden = false;
 }
 function hojaAtencion(a, d, salto) {
